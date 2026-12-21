@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -109,12 +110,14 @@ def test_import_old_folders_once(env, client, monkeypatch):
         for name in files:
             (jobs / rel / name).write_text(POST if name.endswith(".txt") else "v")
     monkeypatch.setattr(api, "seconds", lambda video: 12.5)
+    os.utime(jobs / "a-short" / "final.mp4", (1_700_000_000, 1_700_000_000))
     assert client.post("/jobs/import").json() == {"added": 3}
     assert client.post("/jobs/import").json() == {"added": 0}
     got = {j["job_dir"]: j for j in client.get("/jobs").json()}
     assert {d: (j["template"], j["channel"]) for d, j in got.items()} == {
         "jobs/a-short": ("short", "my-channel"), "jobs/hindi/story": ("painting-explainer", "my-paintings"), "jobs/neural/ep1": ("neural-episode", "my-series")}
     one = got["jobs/a-short"]
+    assert one["created_at"].startswith("2023-11-1")  # the video file's date, not the day of the import
     assert one["imported"] and one["status"] == "done" and one["duration_s"] == 12.5 and one["title"] == "A title" and one["video"] == "/files/a-short/final.mp4"
     r = client.post(f"/jobs/{one['id']}/rerender")
     assert r.status_code == 409 and "outside the app" in r.json()["detail"]

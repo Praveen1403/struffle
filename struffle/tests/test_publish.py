@@ -261,3 +261,60 @@ def test_past_scheduled_uploads_show_as_published(env):
     old = db.add_upload("x", "a", "2020-01-01T00:00:00Z")
     db.update_upload(old, status="scheduled")
     assert db.list_uploads()[0]["status"] == "published"
+
+
+def test_upload_now_private_has_no_publish_time_and_stays_out_of_slots(env, yt):
+    d = _folder(env)
+    id_ = publish.begin(d, "a", "2026-12-21T10:00:00Z", None, "private")
+    publish.send(id_)
+    kw = yt.videos.return_value.insert.call_args.kwargs
+    assert kw["body"]["status"] == {"privacyStatus": "private", "selfDeclaredMadeForKids": False}
+    up = db.get_upload(id_)
+    assert (up["status"], up["mode"], up["error"]) == ("scheduled", "private", None)
+    assert db.taken_slots("a") == set()                      # not a slot
+    assert db.list_uploads()[0]["status"] == "scheduled"     # and not flipped to "published" when its time has passed
+
+
+def test_upload_now_public_is_marked_published(env, yt):
+    d = _folder(env)
+    id_ = publish.begin(d, "a", "2026-12-21T10:00:00Z", None, "public")
+    yt.videos.return_value.insert.return_value.next_chunk.return_value = (None, {"id": "vid123", "status": {"privacyStatus": "public"}})
+    publish.send(id_)
+    assert yt.videos.return_value.insert.call_args.kwargs["body"]["status"] == {"privacyStatus": "public", "selfDeclaredMadeForKids": False}
+    assert (db.get_upload(id_)["status"], db.get_upload(id_)["mode"]) == ("published", "public")
+
+
+def test_public_upload_that_youtube_kept_private_says_so(env, yt):
+    d = _folder(env)
+    id_ = publish.begin(d, "a", "2026-12-21T10:00:00Z", None, "public")
+    yt.videos.return_value.insert.return_value.next_chunk.return_value = (None, {"id": "vid123", "status": {"privacyStatus": "private"}})
+    publish.send(id_)
+    up = db.get_upload(id_)
+    assert (up["status"], up["mode"]) == ("scheduled", "private") and "kept this video private" in up["error"]
+
+
+def test_schedule_route_upload_now(env, client, monkeypatch):
+    monkeypatch.setattr(publish, "send", lambda upload_id: None)
+    a, b, c = _done_job(env), _done_job(env), _done_job(env)
+    post = lambda job, **body: client.post(f"/jobs/{job}/schedule", json=body)
+    assert post(a, now="public").status_code == 422                              # needs confirm
+    assert post(a, now="public", confirm=True, next_slot=True).status_code == 422  # one choice only
+    assert post(a, now="soon").status_code == 422
+    r = post(a, now="private")
+    assert r.status_code == 202 and r.json()["mode"] == "private" and r.json()["publish_at"].endswith("Z")
+    r = post(b, now="public", confirm=True)
+    assert r.status_code == 202 and r.json()["mode"] == "public"
+    assert post(c, next_slot=True).json()["mode"] == "scheduled"
+    assert post(a, now="private").status_code == 422                             # already uploaded to this channel
+
+
+def test_init_adds_the_mode_column_to_an_older_uploads_table(tmp_path, monkeypatch):
+    import sqlite3
+    old = tmp_path / "old.db"
+    with sqlite3.connect(old) as conn:
+        conn.execute("CREATE TABLE uploads (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER, job_dir TEXT NOT NULL, channel TEXT NOT NULL, video_id TEXT, "
+                     "publish_at TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('uploading', 'scheduled', 'published', 'failed')), error TEXT)")
+        conn.execute("INSERT INTO uploads (job_dir, channel, publish_at, status) VALUES ('x', 'a', '2026-12-22T12:30:00Z', 'scheduled')")
+    monkeypatch.setattr(db, "PATH", old)
+    db.init()
+    assert db.list_uploads()[0]["mode"] == "scheduled"

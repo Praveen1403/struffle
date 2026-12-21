@@ -7,7 +7,7 @@ export type Job = {
   stage: string | null; pct: number; job_dir: string | null; error: string | null; duration_s: number | null; created_at: string; updated_at: string;
   video: string | null; poster: string | null; title: string; imported: boolean;
 };
-export type Upload = { id: number; job_id: number | null; job_dir: string; channel: string; video_id: string | null; publish_at: string; status: "uploading" | "scheduled" | "published" | "failed"; error: string | null; studio_url: string | null };
+export type Upload = { id: number; job_id: number | null; job_dir: string; channel: string; video_id: string | null; publish_at: string; mode: "scheduled" | "private" | "public"; status: "uploading" | "scheduled" | "published" | "failed"; error: string | null; studio_url: string | null };
 export type Channel = { name: string; handle: string; timezone: string; category_id: string; made_for_kids: boolean; language: string; slots: string[]; signed_in: boolean; auth: { running: boolean; error: string | null } };
 export type Post = { title: string; description: string; tags: string[]; facts: string[] };
 export type Script = { title?: string; hook?: string; lines: { text: string }[] };
@@ -43,7 +43,7 @@ export const api = {
   look: (id: number, style: string) => req<Record<string, any>>(`/jobs/${id}/look?style=${encodeURIComponent(style)}`),
   openFolder: (id: number) => send<unknown>("POST", `/jobs/${id}/open`),
   importOld: () => send<{ added: number }>("POST", "/jobs/import"),
-  schedule: (id: number, body: { channel?: string; publish_at?: string; next_slot?: boolean }) => send<Upload>("POST", `/jobs/${id}/schedule`, body),
+  schedule: (id: number, body: { channel?: string; publish_at?: string; next_slot?: boolean; now?: "private" | "public"; confirm?: boolean }) => send<Upload>("POST", `/jobs/${id}/schedule`, body),
   uploads: (from: string, to?: string) => req<Upload[]>(`/schedule?from=${from}${to ? `&to=${to}` : ""}`),
   ideas: () => req<{ topics: string[] }>("/ideas"),
   generateIdeas: (n: number, theme: string) => send<{ added: number }>("POST", "/ideas/generate", { n, theme }),

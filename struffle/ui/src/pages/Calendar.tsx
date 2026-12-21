@@ -92,7 +92,7 @@ export function Calendar() {
               {(placed[day] ?? []).map(({ upload: u, time }) => (
                 <div key={u.id} title={u.error ?? titleOf(u)} className="rounded-md border-l-4 bg-raised px-1.5 py-1 text-xs" style={{ borderColor: channelColour(names, u.channel) }}>
                   <div className="flex flex-wrap items-center gap-x-1.5"><span className="font-medium">{time}</span>
-                    <span className={u.status === "failed" ? "text-red-300" : "text-muted"}>{u.status}</span>
+                    <span className={u.status === "failed" ? "text-red-300" : "text-muted"}>{u.mode === "private" && u.status !== "failed" ? "private, no time" : u.status}</span>
                     {u.studio_url && <a href={u.studio_url} target="_blank" rel="noreferrer" aria-label="Open in YouTube Studio" className="ml-auto text-muted hover:text-white"><ExternalLink size={12} /></a>}
                   </div>
                   {!compact && <p className="line-clamp-2">{titleOf(u)}</p>}

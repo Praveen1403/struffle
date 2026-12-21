@@ -30,12 +30,13 @@ CREATE TABLE IF NOT EXISTS uploads (
   channel TEXT NOT NULL,
   video_id TEXT,
   publish_at TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'scheduled',
   status TEXT NOT NULL CHECK (status IN ('uploading', 'scheduled', 'published', 'failed')),
   error TEXT
 );
 """
 FIELDS = {"status", "stage", "pct", "job_dir", "error", "duration_s"}  # the only columns update() may set
-UPLOAD_FIELDS = {"video_id", "status", "error"}
+UPLOAD_FIELDS = {"video_id", "status", "error", "mode"}  # mode: scheduled (private + publish time), private (no time) or public
 
 
 @contextmanager
@@ -73,6 +74,8 @@ def init() -> None:
         c.executescript(SCHEMA)
         if "duration_s" not in [r[1] for r in c.execute("PRAGMA table_info(jobs)")]:  # added in Phase 4
             c.execute("ALTER TABLE jobs ADD COLUMN duration_s REAL")
+        if "mode" not in [r[1] for r in c.execute("PRAGMA table_info(uploads)")]:  # added with the upload-now buttons
+            c.execute("ALTER TABLE uploads ADD COLUMN mode TEXT NOT NULL DEFAULT 'scheduled'")
 
 
 def add_job(template: str, channel: str, params: dict, slug: str) -> int:
@@ -125,11 +128,11 @@ def _utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def add_upload(job_dir: str, channel: str, publish_at: str, job_id: int | None = None) -> int:
-    """publish_at is UTC like 2026-12-22T12:30:00Z, so plain string comparison orders it."""
+def add_upload(job_dir: str, channel: str, publish_at: str, job_id: int | None = None, mode: str = "scheduled") -> int:
+    """publish_at is UTC like 2026-12-22T12:30:00Z, so plain string comparison orders it (for private and public uploads it is the upload time)."""
     with _tx() as c:
-        return c.execute("INSERT INTO uploads (job_id, job_dir, channel, publish_at, status) VALUES (?, ?, ?, ?, 'uploading')",
-                         (job_id, job_dir, channel, publish_at)).lastrowid
+        return c.execute("INSERT INTO uploads (job_id, job_dir, channel, publish_at, mode, status) VALUES (?, ?, ?, ?, ?, 'uploading')",
+                         (job_id, job_dir, channel, publish_at, mode)).lastrowid
 
 
 def get_upload(upload_id: int) -> dict | None:
@@ -156,14 +159,14 @@ def upload_for(job_dir: str, channel: str) -> dict | None:
 
 def taken_slots(channel: str) -> set[str]:
     with _tx() as c:
-        return {r[0] for r in c.execute("SELECT publish_at FROM uploads WHERE channel = ? AND status IN ('uploading', 'scheduled')", (channel,))}
+        return {r[0] for r in c.execute("SELECT publish_at FROM uploads WHERE channel = ? AND mode = 'scheduled' AND status IN ('uploading', 'scheduled')", (channel,))}
 
 
 def list_uploads(start: str | None = None, end: str | None = None) -> list[dict]:
     """Uploads with publish_at in [start, end), oldest first. Scheduled ones whose time has passed show as published."""
     # shortcut: assumes YouTube published on time and the video was not changed in Studio; check videos.list if that ever matters
     with _tx() as c:
-        c.execute("UPDATE uploads SET status = 'published' WHERE status = 'scheduled' AND publish_at <= ?", (_utc_now(),))
+        c.execute("UPDATE uploads SET status = 'published' WHERE status = 'scheduled' AND mode = 'scheduled' AND publish_at <= ?", (_utc_now(),))
         rows = c.execute("SELECT * FROM uploads WHERE publish_at >= ? AND publish_at < ? ORDER BY publish_at, id",
                          (start or "", end or "9999")).fetchall()
     return [dict(r) for r in rows]
@@ -174,10 +177,10 @@ def known_job_dirs() -> set[str]:
         return {r[0] for r in c.execute("SELECT job_dir FROM jobs WHERE job_dir IS NOT NULL")}
 
 
-def import_job(template: str, channel: str, job_dir: str, params: dict, duration_s: float | None) -> int:
-    """A finished folder made outside the app (CLI): record it as a done job."""
+def import_job(template: str, channel: str, job_dir: str, params: dict, duration_s: float | None, made: str | None = None) -> int:
+    """A finished folder made outside the app (CLI): record it as a done job; `made` (local ISO time of the video file) is its date."""
     now = _now()
     with _tx() as c:
         return c.execute("INSERT INTO jobs (template, channel, params_json, status, stage, pct, job_dir, duration_s, created_at, updated_at) "
                          "VALUES (?, ?, ?, 'done', 'done', 100, ?, ?, ?, ?)",
-                         (template, channel, json.dumps(params), job_dir, duration_s, now, now)).lastrowid
+                         (template, channel, json.dumps(params), job_dir, duration_s, made or now, now)).lastrowid

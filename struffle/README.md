@@ -83,7 +83,8 @@ uv run clipforge publish jobs/<job> --channel my-channel --at 2026-12-25T18:00  
 uv run clipforge publish jobs/<job> --channel my-channel --next-slot             # next free slot from `slots`
 ```
 - Title, description and tags come from the job's `upload.txt` or `post.txt`. `thumbnail.jpg` and `captions.srt` are sent too when they exist (paintings).
-- API: `POST /jobs/<id>/schedule` with `{"channel": "...", "publish_at": "..."}` or `{"next_slot": true}`; `GET /schedule?from=2026-12-01&to=2027-01-01` lists uploads.
+- API: `POST /jobs/<id>/schedule` with `{"channel": "...", "publish_at": "..."}`, `{"next_slot": true}`, or an instant upload `{"now": "private"}` (no publish time, you publish in Studio) / `{"now": "public", "confirm": true}` (the UI asks first; YouTube may keep it private if the Google project is unverified). In the UI: Library, open a video, Upload to YouTube; scheduling is off until you turn it on.
+   `GET /schedule?from=2026-12-01&to=2027-01-01` lists uploads.
 - A folder is never uploaded twice to the same channel (a failed upload can be retried). Check YouTube Studio before retrying one that stopped midway.
 - Sign-in uses the client in `.secrets/client_secret.json` and needs its registered callback port (5678) free while you sign in. If the Google consent screen is in "Testing", tokens last 7 days: run `auth` again, or publish the consent screen.
 - Uploads from a Google project that has not passed Google's API audit may be locked to private; they then never go public by themselves.

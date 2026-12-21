@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -48,6 +49,8 @@ class Schedule(BaseModel):
     channel: str = Field("", pattern=r"^[a-z0-9-]{0,40}$")  # empty = the job's own channel
     publish_at: str | None = None
     next_slot: bool = False
+    now: Literal["private", "public"] | None = None  # upload right away: private with no time, or public
+    confirm: bool = False  # must be true for now="public"
 
 
 class Lines(BaseModel):
@@ -302,7 +305,8 @@ def import_jobs():
             length = seconds(videos[0])
         except Exception:
             length = None
-        db.import_job(template, channel, rel, {"imported": True}, length)
+        made = dt.datetime.fromtimestamp(videos[0].stat().st_mtime).isoformat(timespec="seconds")
+        db.import_job(template, channel, rel, {"imported": True}, length, made)
         added += 1
     return {"added": added}
 
@@ -383,17 +387,22 @@ def files(path: str):
 
 @app.post("/jobs/{job_id}/schedule", status_code=202)
 def schedule(body: Schedule, tasks: BackgroundTasks, job: dict = Depends(_existing)):
-    """Upload a finished job to YouTube (private, with publishAt). Returns the upload row; the upload itself runs in the background."""
+    """Upload a finished job to YouTube: private with publishAt (publish_at or next_slot), or right away (now: private, or public with confirm). Returns the upload row; the upload itself runs in the background."""
     if job["status"] != "done":
         raise HTTPException(409, "only a finished job can be scheduled")
     name = body.channel or job["channel"]
     if not name:
         raise HTTPException(422, "pick a channel")
-    if bool(body.publish_at) == body.next_slot:
-        raise HTTPException(422, "send either publish_at or next_slot")
+    if [bool(body.publish_at), body.next_slot, bool(body.now)].count(True) != 1:
+        raise HTTPException(422, "send one of publish_at, next_slot or now")
+    if body.now == "public" and not body.confirm:
+        raise HTTPException(422, 'a public upload needs "confirm": true')
     try:
-        when = publish.parse_when(name, body.publish_at) if body.publish_at else publish.next_free_slot(name)
-        upload_id = publish.begin(ROOT / job["job_dir"], name, when, job["id"])
+        if body.now:
+            when = publish._utc(dt.datetime.now(dt.timezone.utc))
+        else:
+            when = publish.parse_when(name, body.publish_at) if body.publish_at else publish.next_free_slot(name)
+        upload_id = publish.begin(ROOT / job["job_dir"], name, when, job["id"], body.now or "scheduled")
     except (ValueError, FileNotFoundError) as e:
         raise HTTPException(422, str(e))
     tasks.add_task(publish.send, upload_id)

@@ -1,50 +1,87 @@
 import { useState } from "react";
 import { api, type Channel, type Job } from "@/lib/api";
-import { Button, Dialog, Input, Label, Notice, Select } from "./ui";
+import { cn, Button, Dialog, Input, Label, Notice, Select } from "./ui";
 
-export function ScheduleDialog({ job, channels, onClose, onDone }: { job: Job; channels: Channel[]; onClose: () => void; onDone: () => void }) {
-  const [channel, setChannel] = useState(job.channel || channels[0]?.name || "");
-  const [mode, setMode] = useState<"slot" | "time">("slot");
+/** Nothing is pre-filled for scheduling: the toggle starts off and the time is empty. */
+export function ScheduleDialog({ job, channels, onClose, onDone }: { job: Job; channels: Channel[]; onClose: () => void; onDone: (message: string) => void }) {
+  const [channel, setChannel] = useState(job.channel);
+  const [later, setLater] = useState(false);
+  const [mode, setMode] = useState<"" | "slot" | "time">("");
   const [when, setWhen] = useState("");
+  const [sure, setSure] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const tz = channels.find((c) => c.name === channel)?.timezone;
+  const picked = channels.find((c) => c.name === channel);
 
-  const submit = async () => {
+  const run = async (body: Parameters<typeof api.schedule>[1], message: string) => {
     setBusy(true);
     setError("");
     try {
-      await api.schedule(job.id, mode === "slot" ? { channel, next_slot: true } : { channel, publish_at: when });
-      onDone();
+      await api.schedule(job.id, { channel, ...body });
+      onDone(message);
       onClose();
     } catch (e) {
       setError((e as Error).message);
+      setSure(false);
     }
     setBusy(false);
   };
+  const ready = !!channel && !busy;
+  const canSchedule = ready && (mode === "slot" || (mode === "time" && !!when));
 
   return (
-    <Dialog title="Schedule on YouTube" onClose={onClose}>
-      <p className="text-sm text-muted">The video is uploaded as private and goes public at the time you pick.</p>
+    <Dialog title="Upload to YouTube" onClose={onClose}>
       <Label title="Channel">
-        <Select value={channel} onChange={(e) => setChannel(e.target.value)}>
+        <Select value={channel} onChange={(e) => { setChannel(e.target.value); setSure(false); }}>
+          <option value="">Choose a channel</option>
           {channels.map((c) => <option key={c.name} value={c.name}>{c.name}{c.signed_in ? "" : " (not signed in)"}</option>)}
         </Select>
       </Label>
-      <div className="flex gap-2">
-        <Button variant={mode === "slot" ? "primary" : "outline"} onClick={() => setMode("slot")}>Next free slot</Button>
-        <Button variant={mode === "time" ? "primary" : "outline"} onClick={() => setMode("time")}>Pick a time</Button>
-      </div>
-      {mode === "time" && (
-        <Label title="Date and time" hint={tz ? `In ${tz}. At least 15 minutes from now.` : undefined}>
-          <Input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
-        </Label>
+
+      <button type="button" role="switch" aria-checked={later} onClick={() => { setLater(!later); setSure(false); }} className="flex w-full items-center justify-between rounded-lg border border-line bg-bg px-3 py-2.5 text-sm">
+        <span>Schedule for later</span>
+        <span className={cn("h-5 w-9 rounded-full p-0.5 transition", later ? "bg-accent" : "bg-raised")}><span className={cn("block size-4 rounded-full bg-white transition", later && "translate-x-4 bg-black")} /></span>
+      </button>
+
+      {later ? (
+        <>
+          <p className="text-sm text-muted">Uploaded now as private. YouTube makes it public at the time you pick.</p>
+          <div className="flex gap-2">
+            <Button variant={mode === "slot" ? "primary" : "outline"} onClick={() => setMode("slot")}>Next free slot</Button>
+            <Button variant={mode === "time" ? "primary" : "outline"} onClick={() => setMode("time")}>Pick a time</Button>
+          </div>
+          {mode === "time" && (
+            <Label title="Date and time" hint={picked ? `In ${picked.timezone}. At least 15 minutes from now.` : "Choose a channel to see its timezone."}>
+              <Input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+            </Label>
+          )}
+          <Notice>{error}</Notice>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button variant="primary" disabled={!canSchedule} onClick={() => run(mode === "slot" ? { next_slot: true } : { publish_at: when }, "Upload started. It shows on the Calendar.")}>
+              {busy ? "Starting…" : "Schedule"}
+            </Button>
+          </div>
+        </>
+      ) : sure ? (
+        <>
+          <Notice>Make it public on {channel} right now? Anyone can watch it as soon as YouTube finishes processing.</Notice>
+          <Notice>{error}</Notice>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setSure(false)}>Back</Button>
+            <Button variant="danger" disabled={!ready} onClick={() => run({ now: "public", confirm: true }, "Upload started: it will be public once YouTube has processed it.")}>{busy ? "Starting…" : "Yes, publish now"}</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="text-sm text-muted">Upload right away, with no schedule.</p>
+          <Notice>{error}</Notice>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button disabled={!ready} onClick={() => run({ now: "private" }, "Upload started as private. Publish it in YouTube Studio when you are ready.")}>Upload private</Button>
+            <Button variant="danger" disabled={!ready} onClick={() => setSure(true)}>Upload and publish now</Button>
+          </div>
+        </>
       )}
-      <Notice>{error}</Notice>
-      <div className="flex justify-end gap-2">
-        <Button variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button variant="primary" disabled={busy || (mode === "time" && !when)} onClick={submit}>{busy ? "Starting…" : "Schedule"}</Button>
-      </div>
     </Dialog>
   );
 }

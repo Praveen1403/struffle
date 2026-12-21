@@ -22,7 +22,7 @@ One local app (`struffle/`) for YouTube Shorts, long-form videos and scheduled u
 - **One job at a time.** The Mac has 24 GB shared by the LLM, TTS, whisper and Remotion. Never render in parallel.
 - **Libraries:** check current docs (context7) before writing code against FastAPI, the Google API client, Remotion, Vite, Tailwind or shadcn/ui.
 - **Secrets** live in `struffle/.env` and `struffle/.secrets/` (gitignored). Never print, log or commit them, and never put them in the UI.
-- **YouTube:** uploads are always `private` (with `publishAt` when scheduling). Ask the user before the first real upload of a session and before anything goes public. Never delete a video on YouTube.
+- **YouTube:** uploads are `private` (with `publishAt` when scheduling). The one exception is the UI's "Upload and publish now" button, which asks "Make it public?" first (the API needs `confirm: true`). Ask the user before the first real upload of a session and before anything else goes public. Never delete a video on YouTube.
 - **Files:** move, don't delete. Never delete anything in `struffle/jobs/`, it holds finished videos.
 - **Each new piece of logic gets a small test** in `struffle/tests/`. Mock network, LLM, TTS and render calls in tests.
 - **Finish a phase** only when its "Done when" in PLAN.md passes. Then tick it in PLAN.md's Progress list and add one line under it with anything the next phase must know.

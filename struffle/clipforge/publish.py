@@ -199,7 +199,7 @@ def _rel(job_dir: Path) -> str:
         return str(job_dir.resolve())
 
 
-def begin(job_dir: Path, name: str, publish_at: str, job_id: int | None = None) -> int:
+def begin(job_dir: Path, name: str, publish_at: str, job_id: int | None = None, mode: str = "scheduled") -> int:
     """Check everything that can be checked offline, then record an 'uploading' row. Nothing is sent yet."""
     c = config(name)
     find_video(job_dir)
@@ -209,7 +209,7 @@ def begin(job_dir: Path, name: str, publish_at: str, job_id: int | None = None) 
     old = db.upload_for(_rel(job_dir), name)
     if old:
         raise ValueError(f"already {old['status']} on {name} for {old['publish_at']} (upload {old['id']}); check YouTube Studio before sending it again")
-    return db.add_upload(_rel(job_dir), name, publish_at, job_id)
+    return db.add_upload(_rel(job_dir), name, publish_at, job_id, mode)
 
 
 def _wait_processed(yt, video_id: str, timeout: float = 300) -> None:
@@ -227,7 +227,7 @@ def _wait_processed(yt, video_id: str, timeout: float = 300) -> None:
 
 
 def send(upload_id: int, log=print) -> None:
-    """Upload the video as private with publishAt, then its thumbnail and captions. Records scheduled or failed; only Ctrl-C re-raises."""
+    """Upload the video (private with publishAt, private with no time, or public, by the row's mode), then its thumbnail and captions. Records scheduled, published or failed; only Ctrl-C re-raises."""
     from googleapiclient.http import MediaFileUpload
 
     up = db.get_upload(upload_id)
@@ -237,8 +237,10 @@ def send(upload_id: int, log=print) -> None:
         body = {
             "snippet": {"title": post["title"], "description": post["description"], "tags": post["tags"], "categoryId": c["category_id"],
                         "defaultLanguage": c["language"], "defaultAudioLanguage": c["language"]},
-            "status": {"privacyStatus": "private", "publishAt": up["publish_at"], "selfDeclaredMadeForKids": c["made_for_kids"]},
+            "status": {"privacyStatus": "public" if up["mode"] == "public" else "private", "selfDeclaredMadeForKids": c["made_for_kids"]},
         }
+        if up["mode"] == "scheduled":
+            body["status"]["publishAt"] = up["publish_at"]
         request = yt.videos().insert(part="snippet,status", body=body, media_body=MediaFileUpload(str(video), mimetype="video/mp4", chunksize=8 * 1024 * 1024, resumable=True))
         response = None
         while response is None:
@@ -247,6 +249,11 @@ def send(upload_id: int, log=print) -> None:
                 log(f"uploading {progress.progress():.0%}")
         video_id = response["id"]
         db.update_upload(upload_id, video_id=video_id)
+        mode = up["mode"]
+        if mode == "public" and response.get("status", {}).get("privacyStatus", "public") != "public":  # unverified Google projects are locked to private
+            mode = "private"
+            db.update_upload(upload_id, mode=mode)
+            notes.append("YouTube kept this video private (the Google project is unverified): publish it in Studio")
         thumb, srt = job_dir / "thumbnail.jpg", job_dir / "captions.srt"
         if thumb.exists():
             try:
@@ -260,7 +267,7 @@ def send(upload_id: int, log=print) -> None:
                 yt.captions().insert(part="snippet", body={"snippet": snippet}, media_body=MediaFileUpload(str(srt), mimetype="application/octet-stream")).execute()
             except Exception as e:
                 notes.append(f"captions: {e}")
-        db.update_upload(upload_id, status="scheduled", error="; ".join(notes)[-500:] or None)
+        db.update_upload(upload_id, status="published" if mode == "public" else "scheduled", error="; ".join(notes)[-500:] or None)
     except BaseException as e:
         db.update_upload(upload_id, status="failed", error=f"{type(e).__name__}: {e}"[-500:])
         if not isinstance(e, Exception):
