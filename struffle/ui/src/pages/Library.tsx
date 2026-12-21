@@ -3,18 +3,12 @@ import { useState } from "react";
 import { ScheduleDialog } from "@/components/ScheduleDialog";
 import { Button, Card, Input, Notice, Select, StatusBadge } from "@/components/ui";
 import { api, type Channel, type Job } from "@/lib/api";
-import { channelColour, clock, NAMES } from "@/lib/format";
+import { channelColour, clock, matches, NAMES, SORTS, when } from "@/lib/format";
 import { go } from "@/lib/route";
 import { useApi } from "@/lib/useApi";
 
 const copy = (text: string) => navigator.clipboard.writeText(text);
-const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }); // created_at is local time without an offset
-const SORTS = {
-  newest: (a: Job, b: Job) => b.created_at.localeCompare(a.created_at) || b.id - a.id,
-  oldest: (a: Job, b: Job) => a.created_at.localeCompare(b.created_at) || a.id - b.id,
-  title: (a: Job, b: Job) => a.title.localeCompare(b.title),
-  longest: (a: Job, b: Job) => (b.duration_s ?? -1) - (a.duration_s ?? -1),
-};
+
 
 function CopyRow({ label, text, children }: { label: string; text: string; children: React.ReactNode }) {
   return (
@@ -85,10 +79,9 @@ export function Library({ jobId }: { jobId: number | null }) {
   const names = channels?.map((c) => c.name) ?? [];
 
   if (jobId) return <Detail id={jobId} channels={channels ?? []} onChanged={reload} />;
-  const q = find.trim().toLowerCase();
   const shown = (jobs ?? [])
     .filter((j) => (!status || j.status === status) && (!channel || j.channel === channel))
-    .filter((j) => !q || `${j.title} ${j.channel} ${NAMES[j.template] ?? j.template}`.toLowerCase().includes(q))
+    .filter((j) => matches(j, find))
     .filter((j) => (!from || j.created_at.slice(0, 10) >= from) && (!to || j.created_at.slice(0, 10) <= to))
     .sort(SORTS[sort]);
   const importOld = async () => {

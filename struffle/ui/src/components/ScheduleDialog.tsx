@@ -3,11 +3,12 @@ import { api, type Channel, type Job } from "@/lib/api";
 import { cn, Button, Dialog, Input, Label, Notice, Select } from "./ui";
 
 /** Nothing is pre-filled for scheduling: the toggle starts off and the time is empty. */
-export function ScheduleDialog({ job, channels, onClose, onDone }: { job: Job; channels: Channel[]; onClose: () => void; onDone: (message: string) => void }) {
-  const [channel, setChannel] = useState(job.channel);
-  const [later, setLater] = useState(false);
-  const [mode, setMode] = useState<"" | "slot" | "time">("");
-  const [when, setWhen] = useState("");
+export function ScheduleDialog({ job, channels, preset, onClose, onDone }: { job: Job; channels: Channel[]; preset?: { channel: string; when: string }; onClose: () => void; onDone: (message: string) => void }) {
+  // `preset` comes from dropping a video on a Calendar slot: the slot is filled in, but you still press Schedule
+  const [channel, setChannel] = useState(preset?.channel ?? job.channel);
+  const [later, setLater] = useState(!!preset);
+  const [mode, setMode] = useState<"" | "slot" | "time">(preset ? "time" : "");
+  const [when, setWhen] = useState(preset?.when ?? "");
   const [sure, setSure] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);

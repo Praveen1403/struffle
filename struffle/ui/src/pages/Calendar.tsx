@@ -1,9 +1,10 @@
 import { ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Button, Card, Notice } from "@/components/ui";
+import { ScheduleDialog } from "@/components/ScheduleDialog";
+import { Button, Card, Input, Notice, Select } from "@/components/ui";
 import { api, type Channel, type Job, type Upload } from "@/lib/api";
 import { addDays, localParts, monthGrid, shiftMonth, slotsOn, today, weekDays } from "@/lib/calendar";
-import { channelColour, clock } from "@/lib/format";
+import { channelColour, clock, matches, SORTS } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
 
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -17,6 +18,9 @@ export function Calendar() {
   const tzOf = (c: string) => channels?.find((x) => x.name === c)?.timezone ?? "Asia/Kolkata";
   const [anchor, setAnchor] = useState(() => today("Asia/Kolkata"));
   const [drag, setDrag] = useState<Job | null>(null);
+  const [dialog, setDialog] = useState<{ job: Job; preset?: { channel: string; when: string } } | null>(null);
+  const [find, setFind] = useState("");
+  const [sort, setSort] = useState<keyof typeof SORTS>("newest");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const names = channels?.map((c) => c.name) ?? [];
@@ -32,20 +36,14 @@ export function Calendar() {
 
   const titleOf = (u: Upload) => jobs?.find((j) => j.id === u.job_id)?.title ?? u.job_dir.split("/").pop() ?? "";
   const busy = new Set((uploads ?? []).filter((u) => u.status !== "failed").map((u) => u.job_id));
-  const ready = (jobs ?? []).filter((j) => j.status === "done" && !busy.has(j.id));
-
-  const run = async (job: Job, body: { channel?: string; publish_at?: string; next_slot?: boolean }) => {
-    setError(""); setNote("");
-    try {
-      await api.schedule(job.id, body);
-      setNote(`Uploading "${job.title}". It appears here once YouTube has it.`);
-      reloadUploads(); reloadJobs();
-    } catch (e) { setError((e as Error).message); }
-  };
+  const allReady = (jobs ?? []).filter((j) => j.status === "done" && !busy.has(j.id));
+  const ready = allReady.filter((j) => matches(j, find)).sort(SORTS[sort]);
+  const SHOWN = 40;
   const drop = (day: string, time: string, channel: Channel) => {
     if (!drag) return;
     if (drag.channel && drag.channel !== channel.name) { setError(`This video is for ${drag.channel}. Drop it on a ${drag.channel} slot.`); setDrag(null); return; }
-    run(drag, { channel: channel.name, publish_at: `${day}T${time}` });
+    setError(""); setNote("");
+    setDialog({ job: drag, preset: { channel: channel.name, when: `${day}T${time}` } });
     setDrag(null);
   };
 
@@ -58,15 +56,22 @@ export function Calendar() {
     <div className="space-y-5">
       <Card className="space-y-3">
         <h2 className="font-semibold">Ready to schedule</h2>
-        <p className="text-xs text-muted">Drag a video onto a dashed slot, or use Next slot.</p>
-        {!ready.length && <p className="text-sm text-muted">No finished videos waiting.</p>}
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="mr-auto text-xs text-muted">Drag a video onto a dashed slot, or press Upload.</p>
+          <Input className="w-56" type="search" placeholder="Search" aria-label="Search ready videos" value={find} onChange={(e) => setFind(e.target.value)} />
+          <Select className="w-40" aria-label="Sort ready videos" value={sort} onChange={(e) => setSort(e.target.value as keyof typeof SORTS)}>
+            <option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="title">Title A to Z</option><option value="longest">Longest first</option>
+          </Select>
+        </div>
+        {!ready.length && <p className="text-sm text-muted">{allReady.length ? "No videos match your search." : "No finished videos waiting."}</p>}
+        {ready.length > SHOWN && <p className="text-xs text-muted">Showing {SHOWN} of {ready.length}. Search to narrow it down.</p>}
         <div className="flex gap-3 overflow-x-auto pb-1">
-          {ready.map((j) => (
+          {ready.slice(0, SHOWN).map((j) => (
             <div key={j.id} draggable onDragStart={() => setDrag(j)} onDragEnd={() => setDrag(null)} className="w-60 shrink-0 cursor-grab space-y-2 rounded-lg border border-line bg-raised p-3 active:cursor-grabbing">
               <p className="line-clamp-2 text-sm">{j.title}</p>
               <div className="flex items-center gap-2 text-xs text-muted">
                 <i className="size-2 rounded-full" style={{ background: channelColour(names, j.channel) }} />{j.channel || "no channel"}{j.duration_s ? ` · ${clock(j.duration_s)}` : ""}
-                <Button className="ml-auto px-2 py-1 text-xs" disabled={!j.channel} onClick={() => run(j, { next_slot: true })}>Next slot</Button>
+                <Button className="ml-auto px-2 py-1 text-xs" onClick={() => { setError(""); setNote(""); setDialog({ job: j }); }}>Upload</Button>
               </div>
             </div>
           ))}
@@ -108,6 +113,8 @@ export function Calendar() {
           ))}
         </div>
       </div>
+      {dialog && <ScheduleDialog job={dialog.job} channels={channels ?? []} preset={dialog.preset} onClose={() => setDialog(null)}
+        onDone={(m) => { setNote(m); reloadUploads(); reloadJobs(); }} />}
     </div>
   );
 }
