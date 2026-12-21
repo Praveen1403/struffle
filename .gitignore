@@ -1,0 +1,24 @@
+# secrets and local state
+.env
+.secrets/
+.claude/
+.DS_Store
+struffle.db*
+skills-lock.json
+
+# big or third-party or generated
+_archive/
+openshorts/
+videolingo/
+voice-lab/
+struffle/jobs/
+struffle/models/
+struffle/paintings/
+struffle/my-series/
+struffle/samples/
+struffle/.venv/
+struffle/remotion/public/jobs/
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/

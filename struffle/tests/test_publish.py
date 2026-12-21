@@ -1,0 +1,263 @@
+import datetime as dt
+import socket
+import threading
+import time
+import urllib.error
+import urllib.request
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi.testclient import TestClient
+
+from clipforge import api, db, publish
+
+CHANNELS = """
+[a]
+handle = "@a"
+token = ".secrets/tokens/a.json"
+timezone = "Asia/Kolkata"
+category_id = "22"
+made_for_kids = false
+language = "en"
+slots = ["daily 18:00"]
+
+[w]
+handle = ""
+token = ".secrets/tokens/w.json"
+timezone = "Asia/Kolkata"
+category_id = "27"
+made_for_kids = true
+language = "hi"
+slots = ["sat 18:00", "mon,thu 09:30"]
+"""
+NOW = dt.datetime(2026, 12, 21, 10, 0, tzinfo=dt.timezone.utc)  # a Monday, 15:30 in Kolkata
+POST = "TITLE\nA title\n\nDESCRIPTION\nLine one.\n\nSubscribe\n\n#a #b #c\n\nTAGS\none, two words, three\n"
+UPLOAD = "=== TITLE ===\nहिंदी शीर्षक\n\n=== DESCRIPTION ===\nविवरण\n\n00:00 शुरू\n\n=== TAGS (paste in one go) ===\nक, ख ग\n\n=== EVERY OTHER FIELD ===\nTITLE\nnot this\n"
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    (tmp_path / "channels.toml").write_text(CHANNELS)
+    (tmp_path / ".secrets" / "tokens").mkdir(parents=True)
+    (tmp_path / ".secrets" / "tokens" / "a.json").write_text("{}")
+    (tmp_path / ".secrets" / "tokens" / "w.json").write_text("{}")
+    (tmp_path / "jobs").mkdir()
+    monkeypatch.setattr(publish, "ROOT", tmp_path)
+    monkeypatch.setattr(publish, "CHANNELS", tmp_path / "channels.toml")
+    monkeypatch.setattr(api, "ROOT", tmp_path)
+    monkeypatch.setattr(api, "JOBS", tmp_path / "jobs")
+    monkeypatch.setattr(db, "PATH", tmp_path / "t.db")
+    db.init()
+    return tmp_path
+
+
+def _folder(env, name="j", extra=()):
+    d = env / "jobs" / name
+    d.mkdir(parents=True)
+    (d / "final.mp4").write_bytes(b"video")
+    (d / "post.txt").write_text(POST)
+    for f in extra:
+        (d / f).write_bytes(b"x")
+    return d
+
+
+@pytest.fixture
+def yt(monkeypatch):
+    fake = MagicMock()
+    fake.videos.return_value.insert.return_value.next_chunk.return_value = (None, {"id": "vid123"})
+    fake.videos.return_value.list.return_value.execute.return_value = {"items": [{"processingDetails": {"processingStatus": "succeeded"}}]}
+    monkeypatch.setattr(publish, "_service", lambda c: fake)
+    return fake
+
+
+def test_channels_file_is_checked(env):
+    assert set(publish.load_channels()) == {"a", "w"}
+    with pytest.raises(ValueError, match="unknown channel"):
+        publish.config("nope")
+    f = env / "channels.toml"
+    f.write_text(CHANNELS.replace("made_for_kids = false\n", ""))
+    with pytest.raises(ValueError, match="made_for_kids"):
+        publish.load_channels()
+    f.write_text(CHANNELS.replace("made_for_kids = false", 'made_for_kids = "no"'))
+    with pytest.raises(ValueError, match="true or false"):
+        publish.load_channels()
+    f.write_text(CHANNELS.replace("daily 18:00", "daily 25:00"))
+    with pytest.raises(ValueError, match="bad slot"):
+        publish.load_channels()
+
+
+def test_read_post_handles_both_formats(env):
+    d = _folder(env)
+    assert publish.read_post(d) == {"title": "A title", "description": "Line one.\n\nSubscribe\n\n#a #b #c", "tags": ["one", "two words", "three"]}
+    (d / "upload.txt").write_text(UPLOAD)  # upload.txt wins, and sections after TAGS are not mixed in
+    assert publish.read_post(d) == {"title": "हिंदी शीर्षक", "description": "विवरण\n\n00:00 शुरू", "tags": ["क", "ख ग"]}
+    (d / "post.txt").write_text("TITLE\n" + "x" * 101 + "\n\nDESCRIPTION\nd\n")
+    (d / "upload.txt").unlink()
+    with pytest.raises(ValueError, match="1-100"):
+        publish.read_post(d)
+    with pytest.raises(FileNotFoundError):
+        publish.read_post(env / "jobs")
+
+
+def test_parse_when_uses_channel_timezone_and_needs_lead_time(env):
+    assert publish.parse_when("a", "2026-12-25T18:00", NOW) == "2026-12-25T12:30:00Z"            # no offset = Kolkata
+    assert publish.parse_when("a", "2026-12-25T18:00:00+00:00", NOW) == "2026-12-25T18:00:00Z"
+    assert publish.parse_when("a", "2026-12-21T10:16:00Z", NOW) == "2026-12-21T10:16:00Z"
+    for early in ("2026-12-21T10:14:00Z", "2026-12-20T10:00:00Z"):
+        with pytest.raises(ValueError, match="15 minutes"):
+            publish.parse_when("a", early, NOW)
+
+
+def test_next_free_slot(env):
+    assert publish.next_free_slot("a", NOW) == "2026-12-21T12:30:00Z"                  # 18:00 Kolkata, same day
+    db.add_upload("x", "a", "2026-12-21T12:30:00Z")
+    assert publish.next_free_slot("a", NOW) == "2026-12-22T12:30:00Z"                  # taken, so tomorrow
+    assert publish.next_free_slot("a", dt.datetime(2026, 12, 21, 12, 20, tzinfo=dt.timezone.utc)) == "2026-12-22T12:30:00Z"  # only 10 minutes ahead
+    assert publish.next_free_slot("w", NOW) == "2026-12-24T04:00:00Z"                  # Monday 09:30 has passed, so Thursday 09:30
+    db.add_upload("y", "w", "2026-12-24T04:00:00Z")
+    assert publish.next_free_slot("w", NOW) == "2026-12-26T12:30:00Z"                  # then Saturday 18:00
+    db.update_upload(db.add_upload("z", "w", "2026-12-26T12:30:00Z"), status="failed")  # failed uploads free their slot
+    assert publish.next_free_slot("w", NOW) == "2026-12-26T12:30:00Z"
+
+
+def test_send_uploads_private_with_publish_time(env, yt):
+    d = _folder(env)
+    up = publish.upload(d, "a", "2026-12-25T12:30:00Z")
+    assert (up["status"], up["video_id"], up["error"], up["job_dir"]) == ("scheduled", "vid123", None, "jobs/j")
+    kw = yt.videos.return_value.insert.call_args.kwargs
+    assert kw["part"] == "snippet,status"
+    assert kw["body"]["status"] == {"privacyStatus": "private", "publishAt": "2026-12-25T12:30:00Z", "selfDeclaredMadeForKids": False}
+    assert kw["body"]["snippet"] == {"title": "A title", "description": "Line one.\n\nSubscribe\n\n#a #b #c", "tags": ["one", "two words", "three"],
+                                     "categoryId": "22", "defaultLanguage": "en", "defaultAudioLanguage": "en"}
+    yt.thumbnails.assert_not_called()  # a Short has no thumbnail or captions file
+    yt.captions.assert_not_called()
+
+
+def test_thumbnail_and_captions_follow_the_files(env, yt):
+    d = _folder(env, extra=("thumbnail.jpg", "captions.srt"))
+    up = publish.upload(d, "w", "2026-12-26T12:30:00Z")
+    assert up["status"] == "scheduled" and up["error"] is None
+    assert yt.thumbnails.return_value.set.call_args.kwargs["videoId"] == "vid123"
+    assert yt.captions.return_value.insert.call_args.kwargs["body"] == {"snippet": {"videoId": "vid123", "language": "hi", "name": "Hindi"}}
+    assert yt.videos.return_value.insert.call_args.kwargs["body"]["status"]["selfDeclaredMadeForKids"] is True
+
+
+def test_a_failed_thumbnail_keeps_the_upload_scheduled(env, yt):
+    yt.thumbnails.return_value.set.return_value.execute.side_effect = RuntimeError("too big")
+    up = publish.upload(_folder(env, extra=("thumbnail.jpg",)), "a", "2026-12-25T12:30:00Z")
+    assert up["status"] == "scheduled" and up["video_id"] == "vid123" and "thumbnail: too big" in up["error"]
+
+
+def test_failures_are_recorded_and_can_be_retried_but_duplicates_cannot(env, yt):
+    d = _folder(env)
+    yt.videos.return_value.insert.return_value.next_chunk.side_effect = RuntimeError("quota")
+    up = publish.upload(d, "a", "2026-12-25T12:30:00Z")
+    assert up["status"] == "failed" and "quota" in up["error"]
+    yt.videos.return_value.insert.return_value.next_chunk.side_effect = None
+    again = publish.upload(d, "a", "2026-12-25T12:30:00Z")
+    assert again["status"] == "scheduled" and again["id"] != up["id"]
+    with pytest.raises(ValueError, match="already scheduled"):
+        publish.begin(d, "a", "2026-12-26T12:30:00Z")
+    publish.begin(d, "w", "2026-12-26T12:30:00Z")  # another channel is fine
+
+
+def test_ctrl_c_marks_the_upload_failed_and_still_stops(env, yt):
+    yt.videos.return_value.insert.return_value.next_chunk.side_effect = KeyboardInterrupt
+    d = _folder(env)
+    with pytest.raises(KeyboardInterrupt):
+        publish.upload(d, "a", "2026-12-25T12:30:00Z")
+    assert db.list_uploads()[0]["status"] == "failed"
+
+
+def test_begin_needs_a_token_a_video_and_a_post_file(env):
+    d = _folder(env)
+    (env / ".secrets" / "tokens" / "a.json").unlink()
+    with pytest.raises(FileNotFoundError, match="clipforge auth a"):
+        publish.begin(d, "a", "2026-12-25T12:30:00Z")
+    (d / "post.txt").unlink()
+    with pytest.raises(FileNotFoundError, match="post.txt"):
+        publish.begin(d, "w", "2026-12-25T12:30:00Z")
+    (d / "final.mp4").unlink()
+    with pytest.raises(FileNotFoundError, match="no finished video"):
+        publish.begin(d, "w", "2026-12-25T12:30:00Z")
+    assert db.list_uploads() == []  # nothing was recorded
+
+
+def test_sign_in_callback_ignores_other_paths_and_returns_the_url(env):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    base = f"http://127.0.0.1:{port}"
+
+    def browser():
+        time.sleep(0.3)
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(f"{base}/favicon.ico")
+        urllib.request.urlopen(f"{base}/cb?code=abc&state=s").read()
+
+    t = threading.Thread(target=browser)
+    t.start()
+    assert publish._wait_for_callback(f"{base}/cb", timeout=10) == f"{base}/cb?code=abc&state=s"
+    t.join()
+
+
+@pytest.fixture
+def client(env):
+    return TestClient(api.app, base_url="http://127.0.0.1")
+
+
+def _done_job(env, channel="a"):
+    job_id = db.add_job("short", channel, {"topic": "t"}, "t")
+    d = env / db.get(job_id)["job_dir"]
+    d.mkdir(parents=True)
+    (d / "final.mp4").write_bytes(b"video")
+    (d / "post.txt").write_text(POST)
+    db.update(job_id, status="done")
+    return job_id
+
+
+def test_schedule_route_picks_a_slot_and_starts_the_upload(env, client, monkeypatch):
+    sent = []
+    monkeypatch.setattr(publish, "send", lambda upload_id: sent.append(upload_id))
+    job_id = _done_job(env)
+    r = client.post(f"/jobs/{job_id}/schedule", json={"next_slot": True})
+    assert r.status_code == 202, r.text
+    row = r.json()
+    assert row["status"] == "uploading" and row["publish_at"].endswith("Z") and row["job_id"] == job_id and row["channel"] == "a"
+    assert sent == [row["id"]]
+    assert client.post(f"/jobs/{job_id}/schedule", json={"next_slot": True}).status_code == 422  # already uploaded
+    other = _done_job(env)
+    when = client.post(f"/jobs/{other}/schedule", json={"next_slot": True}).json()["publish_at"]
+    assert when > row["publish_at"]  # the first slot is taken, so the second job gets the next one
+
+
+def test_schedule_route_refuses_bad_requests(env, client, monkeypatch):
+    monkeypatch.setattr(publish, "send", lambda upload_id: None)
+    queued = db.add_job("short", "a", {"topic": "t"}, "t")
+    assert client.post(f"/jobs/{queued}/schedule", json={"next_slot": True}).status_code == 409
+    job_id = _done_job(env)
+    post = lambda **body: client.post(f"/jobs/{job_id}/schedule", json=body).status_code
+    assert post() == 422                                               # neither publish_at nor next_slot
+    assert post(publish_at="2026-12-25T18:00", next_slot=True) == 422  # both
+    assert post(publish_at="2020-01-01T18:00") == 422                  # in the past
+    assert post(publish_at="soon") == 422
+    assert post(next_slot=True, channel="nope") == 422                 # unknown channel
+    nochannel = _done_job(env, channel="")
+    assert client.post(f"/jobs/{nochannel}/schedule", json={"next_slot": True}).status_code == 422
+    assert client.post("/jobs/999/schedule", json={"next_slot": True}).status_code == 404
+
+
+def test_schedule_listing_filters_by_time_and_links_to_studio(env, client):
+    a = db.add_upload("x", "a", "2026-12-22T12:30:00Z")
+    b = db.add_upload("y", "a", "2026-12-23T12:30:00Z")
+    db.update_upload(a, video_id="vidA", status="scheduled")
+    got = client.get("/schedule", params={"from": "2026-12-22", "to": "2026-12-23"}).json()
+    assert [u["id"] for u in got] == [a] and got[0]["studio_url"] == "https://studio.youtube.com/video/vidA/edit"
+    assert [u["id"] for u in client.get("/schedule", params={"from": "2026-12-22T12:30:01Z"}).json()] == [b]
+    assert len(client.get("/schedule").json()) == 2 and client.get("/schedule", params={"to": "x"}).status_code == 422
+
+
+def test_past_scheduled_uploads_show_as_published(env):
+    old = db.add_upload("x", "a", "2020-01-01T00:00:00Z")
+    db.update_upload(old, status="scheduled")
+    assert db.list_uploads()[0]["status"] == "published"

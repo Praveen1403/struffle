@@ -1,0 +1,183 @@
+"""SQLite store for the job queue (jobs) and YouTube uploads (uploads, used from Phase 3)."""
+import datetime as dt
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+PATH = Path(os.environ.get("STRUFFLE_DB") or Path(__file__).resolve().parent.parent / "struffle.db")  # the env var lets tests and scratch servers use another file
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  template TEXT NOT NULL,
+  channel TEXT NOT NULL DEFAULT '',
+  params_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
+  stage TEXT,
+  pct INTEGER NOT NULL DEFAULT 0,
+  job_dir TEXT,
+  error TEXT,
+  duration_s REAL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS uploads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER REFERENCES jobs(id),
+  job_dir TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  video_id TEXT,
+  publish_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('uploading', 'scheduled', 'published', 'failed')),
+  error TEXT
+);
+"""
+FIELDS = {"status", "stage", "pct", "job_dir", "error", "duration_s"}  # the only columns update() may set
+UPLOAD_FIELDS = {"video_id", "status", "error"}
+
+
+@contextmanager
+def _tx():
+    """One short-lived connection per call, so the API threads and the worker never share one."""
+    c = sqlite3.connect(PATH, timeout=10)
+    c.row_factory = sqlite3.Row
+    try:
+        with c:
+            yield c
+    finally:
+        c.close()
+
+
+def _now() -> str:
+    return dt.datetime.now().isoformat(timespec="seconds")
+
+
+def _job(row: sqlite3.Row | None) -> dict | None:
+    if row is None:
+        return None
+    d = dict(row)
+    d["params"] = json.loads(d.pop("params_json"))
+    return d
+
+
+def init() -> None:
+    with _tx() as c:
+        c.execute("PRAGMA journal_mode=WAL")
+        old = [r[1] for r in c.execute("PRAGMA table_info(uploads)")]
+        if old and "job_dir" not in old:  # Phase 2 made this table before anything used it
+            if c.execute("SELECT COUNT(*) FROM uploads").fetchone()[0]:
+                raise RuntimeError("uploads has an old layout and holds rows: migrate it by hand")
+            c.execute("DROP TABLE uploads")
+        c.executescript(SCHEMA)
+        if "duration_s" not in [r[1] for r in c.execute("PRAGMA table_info(jobs)")]:  # added in Phase 4
+            c.execute("ALTER TABLE jobs ADD COLUMN duration_s REAL")
+
+
+def add_job(template: str, channel: str, params: dict, slug: str) -> int:
+    """Queue a job; its folder is jobs/api/<id>-<slug>, set in the same transaction so the worker never sees it empty."""
+    now = _now()
+    with _tx() as c:
+        job_id = c.execute("INSERT INTO jobs (template, channel, params_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                           (template, channel, json.dumps(params, ensure_ascii=False), now, now)).lastrowid
+        c.execute("UPDATE jobs SET job_dir = ? WHERE id = ?", (f"jobs/api/{job_id}-{slug}", job_id))
+    return job_id
+
+
+def get(job_id: int) -> dict | None:
+    with _tx() as c:
+        return _job(c.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone())
+
+
+def list_jobs() -> list[dict]:
+    with _tx() as c:
+        return [_job(r) for r in c.execute("SELECT * FROM jobs ORDER BY id DESC")]
+
+
+def claim_next() -> dict | None:
+    """Oldest queued job becomes running, in one statement."""
+    with _tx() as c:
+        return _job(c.execute("UPDATE jobs SET status = 'running', updated_at = ? WHERE id = "
+                              "(SELECT id FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1) RETURNING *", (_now(),)).fetchone())
+
+
+def update(job_id: int, **fields) -> None:
+    if not fields.keys() <= FIELDS:
+        raise ValueError(f"cannot set {set(fields) - FIELDS}")
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    with _tx() as c:
+        c.execute(f"UPDATE jobs SET {sets}, updated_at = ? WHERE id = ?", (*fields.values(), _now(), job_id))
+
+
+def requeue_running() -> None:
+    """A job left 'running' means the server stopped mid-job: run it again."""
+    with _tx() as c:
+        c.execute("UPDATE jobs SET status = 'queued', stage = NULL, pct = 0, updated_at = ? WHERE status = 'running'", (_now(),))
+
+
+def delete_if_queued(job_id: int) -> bool:
+    with _tx() as c:
+        return c.execute("DELETE FROM jobs WHERE id = ? AND status = 'queued'", (job_id,)).rowcount == 1
+
+
+def _utc_now() -> str:
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def add_upload(job_dir: str, channel: str, publish_at: str, job_id: int | None = None) -> int:
+    """publish_at is UTC like 2026-12-22T12:30:00Z, so plain string comparison orders it."""
+    with _tx() as c:
+        return c.execute("INSERT INTO uploads (job_id, job_dir, channel, publish_at, status) VALUES (?, ?, ?, ?, 'uploading')",
+                         (job_id, job_dir, channel, publish_at)).lastrowid
+
+
+def get_upload(upload_id: int) -> dict | None:
+    with _tx() as c:
+        row = c.execute("SELECT * FROM uploads WHERE id = ?", (upload_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def update_upload(upload_id: int, **fields) -> None:
+    if not fields.keys() <= UPLOAD_FIELDS:
+        raise ValueError(f"cannot set {set(fields) - UPLOAD_FIELDS}")
+    sets = ", ".join(f"{k} = ?" for k in fields)
+    with _tx() as c:
+        c.execute(f"UPDATE uploads SET {sets} WHERE id = ?", (*fields.values(), upload_id))
+
+
+def upload_for(job_dir: str, channel: str) -> dict | None:
+    """The latest upload of this folder to this channel that did not fail."""
+    with _tx() as c:
+        row = c.execute("SELECT * FROM uploads WHERE job_dir = ? AND channel = ? AND status != 'failed' ORDER BY id DESC LIMIT 1",
+                        (job_dir, channel)).fetchone()
+    return dict(row) if row else None
+
+
+def taken_slots(channel: str) -> set[str]:
+    with _tx() as c:
+        return {r[0] for r in c.execute("SELECT publish_at FROM uploads WHERE channel = ? AND status IN ('uploading', 'scheduled')", (channel,))}
+
+
+def list_uploads(start: str | None = None, end: str | None = None) -> list[dict]:
+    """Uploads with publish_at in [start, end), oldest first. Scheduled ones whose time has passed show as published."""
+    # shortcut: assumes YouTube published on time and the video was not changed in Studio; check videos.list if that ever matters
+    with _tx() as c:
+        c.execute("UPDATE uploads SET status = 'published' WHERE status = 'scheduled' AND publish_at <= ?", (_utc_now(),))
+        rows = c.execute("SELECT * FROM uploads WHERE publish_at >= ? AND publish_at < ? ORDER BY publish_at, id",
+                         (start or "", end or "9999")).fetchall()
+    return [dict(r) for r in rows]
+
+
+def known_job_dirs() -> set[str]:
+    with _tx() as c:
+        return {r[0] for r in c.execute("SELECT job_dir FROM jobs WHERE job_dir IS NOT NULL")}
+
+
+def import_job(template: str, channel: str, job_dir: str, params: dict, duration_s: float | None) -> int:
+    """A finished folder made outside the app (CLI): record it as a done job."""
+    now = _now()
+    with _tx() as c:
+        return c.execute("INSERT INTO jobs (template, channel, params_json, status, stage, pct, job_dir, duration_s, created_at, updated_at) "
+                         "VALUES (?, ?, ?, 'done', 'done', 100, ?, ?, ?, ?)",
+                         (template, channel, json.dumps(params), job_dir, duration_s, now, now)).lastrowid
