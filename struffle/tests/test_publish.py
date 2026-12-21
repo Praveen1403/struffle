@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 import socket
 import threading
 import time
@@ -306,6 +307,122 @@ def test_schedule_route_upload_now(env, client, monkeypatch):
     assert r.status_code == 202 and r.json()["mode"] == "public"
     assert post(c, next_slot=True).json()["mode"] == "scheduled"
     assert post(a, now="private").status_code == 422                             # already uploaded to this channel
+
+
+def test_edits_from_the_upload_window_are_what_gets_sent(env, yt):
+    d = _folder(env)
+    edits = {"title": "My own title", "description": "Short.", "tags": ["a", "b"], "category_id": "27", "language": "hi", "made_for_kids": True}
+    id_ = publish.begin(d, "a", "2026-12-22T12:30:00Z", None, "scheduled", edits)
+    publish.send(id_)
+    body = yt.videos.return_value.insert.call_args.kwargs["body"]
+    assert body["snippet"] == {"title": "My own title", "description": "Short.", "tags": ["a", "b"], "categoryId": "27", "defaultLanguage": "hi", "defaultAudioLanguage": "hi"}
+    assert body["status"]["selfDeclaredMadeForKids"] is True and body["status"]["publishAt"] == "2026-12-22T12:30:00Z"
+
+
+def test_no_edits_keeps_the_post_file_and_channel_defaults(env, yt):
+    d = _folder(env)
+    publish.send(publish.begin(d, "a", "2026-12-22T12:30:00Z"))
+    snippet = yt.videos.return_value.insert.call_args.kwargs["body"]["snippet"]
+    assert snippet["title"] == publish.read_post(d)["title"] and snippet["categoryId"] == publish.config("a")["category_id"]
+
+
+def test_bad_edits_are_refused_before_anything_is_recorded(env):
+    d = _folder(env)
+    for bad in ({"title": "x" * 101}, {"title": ""}, {"description": "<b>hi</b>"}, {"tags": ["t" * 300, "u" * 300]}):
+        with pytest.raises(ValueError):
+            publish.begin(d, "a", "2026-12-22T12:30:00Z", None, "scheduled", bad)
+    assert db.list_uploads() == []
+
+
+def test_schedule_route_passes_edits_and_checks_their_shape(env, client, monkeypatch):
+    monkeypatch.setattr(publish, "send", lambda upload_id: None)
+    a = _done_job(env)
+    post = lambda **body: client.post(f"/jobs/{a}/schedule", json=body)
+    assert post(now="private", edits={"category_id": "abc"}).status_code == 422
+    assert post(now="private", edits={"title": ""}).status_code == 422
+    r = post(now="private", edits={"title": "Edited", "tags": ["x"]})
+    assert r.status_code == 202 and json.loads(db.get_upload(r.json()["id"])["settings"]) == {"title": "Edited", "tags": ["x"]}
+
+
+def _scheduled(env, yt, at="2026-12-22T12:30:00Z", name="j"):
+    id_ = publish.begin(_folder(env, name), "a", at)
+    publish.send(id_)
+    return id_
+
+
+def _on_youtube(yt, *videos):
+    yt.videos.return_value.list.return_value.execute.return_value = {"items": list(videos)}
+
+
+def test_reschedule_sends_the_whole_status_with_the_new_time(env, yt):
+    id_ = _scheduled(env, yt)
+    _on_youtube(yt, {"id": "vid123", "status": {"privacyStatus": "private", "publishAt": "2026-12-22T12:30:00Z", "license": "youtube", "embeddable": True,
+                                                  "uploadStatus": "processed", "madeForKids": False, "selfDeclaredMadeForKids": False}})
+    row = publish.reschedule(id_, "2027-01-05T09:00")
+    body = yt.videos.return_value.update.call_args.kwargs
+    assert body["part"] == "status"
+    assert body["body"] == {"id": "vid123", "status": {"privacyStatus": "private", "publishAt": "2027-01-05T03:30:00Z", "license": "youtube", "embeddable": True, "selfDeclaredMadeForKids": False}}
+    assert row["publish_at"] == "2027-01-05T03:30:00Z"
+
+
+def test_reschedule_refuses_the_past_and_things_that_are_not_scheduled(env, yt):
+    id_ = _scheduled(env, yt)
+    with pytest.raises(ValueError, match="15 minutes"):
+        publish.reschedule(id_, "2020-01-01T09:00")
+    yt.videos.return_value.update.assert_not_called()
+    other = publish.begin(_folder(env, "k"), "a", "2026-12-23T12:30:00Z")      # still uploading, no video yet
+    with pytest.raises(ValueError, match="scheduled on YouTube"):
+        publish.reschedule(other, "2027-01-05T09:00")
+
+
+def test_cancel_schedule_keeps_the_video_private_and_leaves_the_calendar(env, yt):
+    id_ = _scheduled(env, yt)
+    _on_youtube(yt, {"id": "vid123", "status": {"privacyStatus": "private", "publishAt": "2026-12-22T12:30:00Z", "license": "youtube"}})
+    row = publish.cancel_schedule(id_)
+    assert yt.videos.return_value.update.call_args.kwargs["body"]["status"] == {"privacyStatus": "private", "license": "youtube"}   # no publishAt
+    yt.videos.return_value.delete.assert_not_called()
+    assert row["mode"] == "private" and db.scheduled_uploads() == []
+
+
+def test_sync_makes_the_calendar_match_youtube(env, yt):
+    kept, moved, gone, public, draft = (_scheduled(env, yt, f"2026-12-2{i}T12:30:00Z", f"j{i}") for i in range(2, 7))
+    for n, id_ in enumerate((kept, moved, gone, public, draft)):
+        db.update_upload(id_, video_id=f"v{n}")
+    _on_youtube(yt,
+                {"id": "v0", "status": {"privacyStatus": "private", "publishAt": "2026-12-22T12:30:00Z"}},
+                {"id": "v1", "status": {"privacyStatus": "private", "publishAt": "2026-12-30T04:00:00.0Z"}},   # moved in Studio
+                {"id": "v3", "status": {"privacyStatus": "public"}},
+                {"id": "v4", "status": {"privacyStatus": "private"}})                                         # schedule removed in Studio; v2 is missing = deleted
+    out = publish.sync()
+    assert len(out["changed"]) == 4 and out["errors"] == []
+    state = {u["id"]: (u["status"], u["mode"], u["publish_at"]) for u in db.list_uploads()}
+    assert state[kept] == ("scheduled", "scheduled", "2026-12-22T12:30:00Z")
+    assert state[moved] == ("scheduled", "scheduled", "2026-12-30T04:00:00Z")
+    assert gone not in state
+    assert state[public][0] == "published" and state[draft][1] == "private"
+    assert [u["id"] for u in db.scheduled_uploads()] == [kept, moved]
+
+
+def test_sync_reports_a_channel_it_cannot_reach_and_changes_nothing(env, yt, monkeypatch):
+    id_ = _scheduled(env, yt)
+    monkeypatch.setattr(publish, "_service", lambda c: (_ for _ in ()).throw(FileNotFoundError("not signed in")))
+    out = publish.sync()
+    assert out["changed"] == [] and "not signed in" in out["errors"][0]
+    assert db.get_upload(id_)["status"] == "scheduled"
+
+
+def test_schedule_routes_move_cancel_and_sync(env, client, yt):
+    id_ = _scheduled(env, yt)
+    _on_youtube(yt, {"id": "vid123", "status": {"privacyStatus": "private", "publishAt": "2026-12-22T12:30:00Z"}})
+    r = client.patch(f"/schedule/{id_}", json={"publish_at": "2027-01-05T09:00"})
+    assert r.status_code == 200 and r.json()["publish_at"] == "2027-01-05T03:30:00Z" and r.json()["studio_url"].endswith("/vid123/edit")
+    assert client.patch(f"/schedule/{id_}", json={"publish_at": "2020-01-01T09:00"}).status_code == 422
+    assert client.post("/schedule/sync").json() == {"changed": ["j: moved to Tue 22 Dec 2026 18:00 IST on YouTube"], "errors": []}
+    assert client.delete(f"/schedule/{id_}").json()["mode"] == "private"
+    assert client.delete(f"/schedule/{id_}").status_code == 422                        # no longer scheduled
+    yt.videos.return_value.update.side_effect = RuntimeError("quota")
+    other = _scheduled(env, yt, "2026-12-25T12:30:00Z", "k")
+    assert client.delete(f"/schedule/{other}").status_code == 502
 
 
 def test_init_adds_the_mode_column_to_an_older_uploads_table(tmp_path, monkeypatch):

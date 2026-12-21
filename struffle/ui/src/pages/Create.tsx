@@ -111,7 +111,7 @@ function JobPanel({ id, templates }: { id: number; templates: Template[] | null 
         {running && <><Progress pct={job.pct} /><p className="text-sm text-muted">{job.status === "queued" ? "Waiting for its turn (one video at a time)" : `Stage: ${job.stage ?? "starting"}`}</p></>}
         {job.status === "failed" && <Notice>{job.error}</Notice>}
         {job.video && <video key={job.video + job.updated_at} src={job.video} poster={job.poster ?? undefined} controls className={job.video && template?.aspect === "16:9" ? "w-full rounded-lg" : "max-h-[60vh] rounded-lg"} />}
-        {job.status === "done" && <Button onClick={() => go("library", { job: job.id })}>Open in Library to schedule</Button>}
+        {job.status === "done" && <Button onClick={() => go("library", { job: job.id })}>Open in Library to upload</Button>}
       </Card>
 
       {script && (

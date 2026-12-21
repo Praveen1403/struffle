@@ -31,12 +31,13 @@ CREATE TABLE IF NOT EXISTS uploads (
   video_id TEXT,
   publish_at TEXT NOT NULL,
   mode TEXT NOT NULL DEFAULT 'scheduled',
+  settings TEXT,
   status TEXT NOT NULL CHECK (status IN ('uploading', 'scheduled', 'published', 'failed')),
   error TEXT
 );
 """
 FIELDS = {"status", "stage", "pct", "job_dir", "error", "duration_s"}  # the only columns update() may set
-UPLOAD_FIELDS = {"video_id", "status", "error", "mode"}  # mode: scheduled (private + publish time), private (no time) or public
+UPLOAD_FIELDS = {"video_id", "status", "error", "mode", "publish_at"}  # mode: scheduled (private + publish time), private (no time) or public
 
 
 @contextmanager
@@ -76,6 +77,8 @@ def init() -> None:
             c.execute("ALTER TABLE jobs ADD COLUMN duration_s REAL")
         if "mode" not in [r[1] for r in c.execute("PRAGMA table_info(uploads)")]:  # added with the upload-now buttons
             c.execute("ALTER TABLE uploads ADD COLUMN mode TEXT NOT NULL DEFAULT 'scheduled'")
+        if "settings" not in [r[1] for r in c.execute("PRAGMA table_info(uploads)")]:  # edits made in the upload window (JSON)
+            c.execute("ALTER TABLE uploads ADD COLUMN settings TEXT")
 
 
 def add_job(template: str, channel: str, params: dict, slug: str) -> int:
@@ -128,11 +131,11 @@ def _utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def add_upload(job_dir: str, channel: str, publish_at: str, job_id: int | None = None, mode: str = "scheduled") -> int:
+def add_upload(job_dir: str, channel: str, publish_at: str, job_id: int | None = None, mode: str = "scheduled", settings: str | None = None) -> int:
     """publish_at is UTC like 2026-12-22T12:30:00Z, so plain string comparison orders it (for private and public uploads it is the upload time)."""
     with _tx() as c:
-        return c.execute("INSERT INTO uploads (job_id, job_dir, channel, publish_at, mode, status) VALUES (?, ?, ?, ?, ?, 'uploading')",
-                         (job_id, job_dir, channel, publish_at, mode)).lastrowid
+        return c.execute("INSERT INTO uploads (job_id, job_dir, channel, publish_at, mode, settings, status) VALUES (?, ?, ?, ?, ?, ?, 'uploading')",
+                         (job_id, job_dir, channel, publish_at, mode, settings)).lastrowid
 
 
 def get_upload(upload_id: int) -> dict | None:
@@ -147,6 +150,17 @@ def update_upload(upload_id: int, **fields) -> None:
     sets = ", ".join(f"{k} = ?" for k in fields)
     with _tx() as c:
         c.execute(f"UPDATE uploads SET {sets} WHERE id = ?", (*fields.values(), upload_id))
+
+
+def scheduled_uploads() -> list[dict]:
+    """Uploads that should be waiting on YouTube for their publish time."""
+    with _tx() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM uploads WHERE mode = 'scheduled' AND status = 'scheduled' AND video_id IS NOT NULL ORDER BY id")]
+
+
+def delete_upload(upload_id: int) -> None:
+    with _tx() as c:
+        c.execute("DELETE FROM uploads WHERE id = ?", (upload_id,))
 
 
 def upload_for(job_dir: str, channel: str) -> dict | None:

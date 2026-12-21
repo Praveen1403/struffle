@@ -45,12 +45,23 @@ class NewJob(BaseModel):
     params: dict = {}
 
 
+class UploadEdits(BaseModel):
+    """Anything changed in the upload window; left out means the post file and channel default."""
+    title: str | None = Field(None, min_length=1, max_length=100)
+    description: str | None = Field(None, max_length=5000)
+    tags: list[str] | None = Field(None, max_length=60)
+    category_id: str | None = Field(None, pattern=r"^\d{1,3}$")
+    language: str | None = Field(None, pattern=r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$")
+    made_for_kids: bool | None = None
+
+
 class Schedule(BaseModel):
     channel: str = Field("", pattern=r"^[a-z0-9-]{0,40}$")  # empty = the job's own channel
     publish_at: str | None = None
     next_slot: bool = False
     now: Literal["private", "public"] | None = None  # upload right away: private with no time, or public
     confirm: bool = False  # must be true for now="public"
+    edits: UploadEdits | None = None
 
 
 class Lines(BaseModel):
@@ -402,7 +413,7 @@ def schedule(body: Schedule, tasks: BackgroundTasks, job: dict = Depends(_existi
             when = publish._utc(dt.datetime.now(dt.timezone.utc))
         else:
             when = publish.parse_when(name, body.publish_at) if body.publish_at else publish.next_free_slot(name)
-        upload_id = publish.begin(ROOT / job["job_dir"], name, when, job["id"], body.now or "scheduled")
+        upload_id = publish.begin(ROOT / job["job_dir"], name, when, job["id"], body.now or "scheduled", body.edits.model_dump(exclude_none=True) if body.edits else None)
     except (ValueError, FileNotFoundError) as e:
         raise HTTPException(422, str(e))
     tasks.add_task(publish.send, upload_id)
@@ -423,7 +434,42 @@ def _utc_bound(text: str | None) -> str | None:
 def get_schedule(start: str | None = Query(None, alias="from"), to: str | None = None):
     """Uploads whose publish time is in [from, to), as ISO dates or times (no offset = UTC)."""
     rows = db.list_uploads(_utc_bound(start), _utc_bound(to))
-    return [{**r, "studio_url": f"https://studio.youtube.com/video/{r['video_id']}/edit" if r["video_id"] else None} for r in rows]
+    return [_upload_view(r) for r in rows]
+
+
+def _upload_view(r: dict) -> dict:
+    return {**r, "studio_url": f"https://studio.youtube.com/video/{r['video_id']}/edit" if r["video_id"] else None}
+
+
+def _youtube(fn, *args):
+    try:
+        return fn(*args)
+    except (ValueError, FileNotFoundError) as e:
+        raise HTTPException(422, str(e))
+    except Exception as e:  # Google API or network error
+        raise HTTPException(502, f"YouTube said: {e}"[:400])
+
+
+class NewTime(BaseModel):
+    publish_at: str
+
+
+@app.post("/schedule/sync")
+def sync_schedule():
+    """Ask YouTube about every scheduled upload and update the Calendar to match."""
+    return _youtube(publish.sync)
+
+
+@app.patch("/schedule/{upload_id}")
+def move_upload(upload_id: int, body: NewTime):
+    """Change the publish time of a scheduled upload (on YouTube too)."""
+    return _upload_view(_youtube(publish.reschedule, upload_id, body.publish_at))
+
+
+@app.delete("/schedule/{upload_id}")
+def cancel_upload(upload_id: int):
+    """Take a video off the schedule. It is NOT deleted: it stays private on YouTube."""
+    return _upload_view(_youtube(publish.cancel_schedule, upload_id))
 
 
 # the UI (built with `npm run build` in ui/) comes last so every route above wins over it

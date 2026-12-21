@@ -9,6 +9,8 @@ export type Job = {
 };
 export type Upload = { id: number; job_id: number | null; job_dir: string; channel: string; video_id: string | null; publish_at: string; mode: "scheduled" | "private" | "public"; status: "uploading" | "scheduled" | "published" | "failed"; error: string | null; studio_url: string | null };
 export type Channel = { name: string; handle: string; timezone: string; category_id: string; made_for_kids: boolean; language: string; slots: string[]; signed_in: boolean; auth: { running: boolean; error: string | null } };
+export type Edits = { title?: string; description?: string; tags?: string[]; category_id?: string; language?: string; made_for_kids?: boolean };
+export type SyncResult = { changed: string[]; errors: string[] };
 export type Post = { title: string; description: string; tags: string[]; facts: string[] };
 export type Script = { title?: string; hook?: string; lines: { text: string }[] };
 export type Settings = { keys: Record<string, boolean>; voices: Record<string, string[]> };
@@ -43,7 +45,10 @@ export const api = {
   look: (id: number, style: string) => req<Record<string, any>>(`/jobs/${id}/look?style=${encodeURIComponent(style)}`),
   openFolder: (id: number) => send<unknown>("POST", `/jobs/${id}/open`),
   importOld: () => send<{ added: number }>("POST", "/jobs/import"),
-  schedule: (id: number, body: { channel?: string; publish_at?: string; next_slot?: boolean; now?: "private" | "public"; confirm?: boolean }) => send<Upload>("POST", `/jobs/${id}/schedule`, body),
+  schedule: (id: number, body: { channel?: string; publish_at?: string; now?: "private" | "public"; confirm?: boolean; edits?: Edits }) => send<Upload>("POST", `/jobs/${id}/schedule`, body),
+  syncSchedule: () => send<SyncResult>("POST", "/schedule/sync"),
+  moveUpload: (id: number, publish_at: string) => send<Upload>("PATCH", `/schedule/${id}`, { publish_at }),
+  cancelUpload: (id: number) => send<Upload>("DELETE", `/schedule/${id}`), // takes it off the schedule; the video stays private on YouTube
   uploads: (from: string, to?: string) => req<Upload[]>(`/schedule?from=${from}${to ? `&to=${to}` : ""}`),
   ideas: () => req<{ topics: string[] }>("/ideas"),
   generateIdeas: (n: number, theme: string) => send<{ added: number }>("POST", "/ideas/generate", { n, theme }),

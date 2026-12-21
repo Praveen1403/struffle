@@ -26,15 +26,6 @@ export const shiftMonth = (day: string, n: number) => {
   return text(d);
 };
 
-/** The times a channel slot list ("daily 18:00", "mon,thu 09:30") gives on one day. */
-export function slotsOn(day: string, slots: string[]): string[] {
-  const times = slots.flatMap((s) => {
-    const [days, time] = s.split(" ");
-    return days === "daily" || days.split(",").includes(weekdayOf(day)) ? [time] : [];
-  });
-  return [...new Set(times)].sort();
-}
-
 /** Where an upload's UTC publish time falls on the channel's clock. */
 export function localParts(iso: string, timeZone: string): { day: string; time: string } {
   const p = Object.fromEntries(

@@ -155,6 +155,20 @@ def read_post(job_dir: Path) -> dict:
     return {"title": title, "description": description, "tags": [t.strip() for t in parts.get("TAGS", "").split(",") if t.strip()]}
 
 
+def _settings(job_dir: Path, c: dict, edits: dict | None = None) -> dict:
+    """What goes to YouTube: the post file and the channel defaults, with any edits from the upload window on top."""
+    s = {**read_post(job_dir), "category_id": c["category_id"], "language": c["language"], "made_for_kids": c["made_for_kids"], **(edits or {})}
+    if not 0 < len(s["title"]) <= 100:
+        raise ValueError(f"the title must be 1-100 characters (it is {len(s['title'])})")
+    if len(s["description"].encode()) > 5000:
+        raise ValueError("the description is over 5000 bytes")
+    if sum(len(t) + 1 for t in s["tags"]) > 500:
+        raise ValueError("the tags are over 500 characters together")
+    if re.search(r"[<>]", s["title"] + s["description"]):
+        raise ValueError("the title and description cannot contain < or >")
+    return s
+
+
 def read_facts(job_dir: Path) -> list[str]:
     """The 'check these facts' list from a painting's upload.txt (empty for everything else)."""
     f = job_dir / "upload.txt"
@@ -199,17 +213,17 @@ def _rel(job_dir: Path) -> str:
         return str(job_dir.resolve())
 
 
-def begin(job_dir: Path, name: str, publish_at: str, job_id: int | None = None, mode: str = "scheduled") -> int:
+def begin(job_dir: Path, name: str, publish_at: str, job_id: int | None = None, mode: str = "scheduled", edits: dict | None = None) -> int:
     """Check everything that can be checked offline, then record an 'uploading' row. Nothing is sent yet."""
     c = config(name)
     find_video(job_dir)
-    read_post(job_dir)
+    _settings(job_dir, c, edits)
     if not (ROOT / c["token"]).exists():
         raise FileNotFoundError(f"not signed in for {name}: run `clipforge auth {name}`")
     old = db.upload_for(_rel(job_dir), name)
     if old:
         raise ValueError(f"already {old['status']} on {name} for {old['publish_at']} (upload {old['id']}); check YouTube Studio before sending it again")
-    return db.add_upload(_rel(job_dir), name, publish_at, job_id, mode)
+    return db.add_upload(_rel(job_dir), name, publish_at, job_id, mode, json.dumps(edits) if edits else None)
 
 
 def _wait_processed(yt, video_id: str, timeout: float = 300) -> None:
@@ -233,11 +247,11 @@ def send(upload_id: int, log=print) -> None:
     up = db.get_upload(upload_id)
     c, job_dir, notes = config(up["channel"]), ROOT / up["job_dir"], []
     try:
-        yt, post, video = _service(c), read_post(job_dir), find_video(job_dir)
+        yt, post, video = _service(c), _settings(job_dir, c, json.loads(up["settings"] or "null")), find_video(job_dir)
         body = {
-            "snippet": {"title": post["title"], "description": post["description"], "tags": post["tags"], "categoryId": c["category_id"],
-                        "defaultLanguage": c["language"], "defaultAudioLanguage": c["language"]},
-            "status": {"privacyStatus": "public" if up["mode"] == "public" else "private", "selfDeclaredMadeForKids": c["made_for_kids"]},
+            "snippet": {"title": post["title"], "description": post["description"], "tags": post["tags"], "categoryId": post["category_id"],
+                        "defaultLanguage": post["language"], "defaultAudioLanguage": post["language"]},
+            "status": {"privacyStatus": "public" if up["mode"] == "public" else "private", "selfDeclaredMadeForKids": post["made_for_kids"]},
         }
         if up["mode"] == "scheduled":
             body["status"]["publishAt"] = up["publish_at"]
@@ -263,7 +277,7 @@ def send(upload_id: int, log=print) -> None:
                 notes.append(f"thumbnail: {e}")
         if srt.exists():
             try:
-                snippet = {"videoId": video_id, "language": c["language"], "name": LANGUAGE_NAMES.get(c["language"], c["language"])}
+                snippet = {"videoId": video_id, "language": post["language"], "name": LANGUAGE_NAMES.get(post["language"], post["language"])}
                 yt.captions().insert(part="snippet", body={"snippet": snippet}, media_body=MediaFileUpload(str(srt), mimetype="application/octet-stream")).execute()
             except Exception as e:
                 notes.append(f"captions: {e}")
@@ -272,6 +286,73 @@ def send(upload_id: int, log=print) -> None:
         db.update_upload(upload_id, status="failed", error=f"{type(e).__name__}: {e}"[-500:])
         if not isinstance(e, Exception):
             raise
+
+
+STATUS_FIELDS = ("privacyStatus", "publishAt", "license", "embeddable", "publicStatsViewable", "selfDeclaredMadeForKids", "containsSyntheticMedia")  # the writable ones
+
+
+def _set_status(yt, video_id: str, change: dict) -> None:
+    """videos.update replaces the whole status part, so send back what YouTube has now with the change on top."""
+    items = yt.videos().list(part="status", id=video_id).execute().get("items", [])
+    if not items:
+        raise ValueError("this video is no longer on YouTube")
+    status = {k: v for k, v in items[0]["status"].items() if k in STATUS_FIELDS and k != "publishAt"}
+    yt.videos().update(part="status", body={"id": video_id, "status": {**status, **change}}).execute()
+
+
+def _scheduled(upload_id: int) -> dict:
+    up = db.get_upload(upload_id)
+    if not up or up["mode"] != "scheduled" or up["status"] != "scheduled" or not up["video_id"]:
+        raise ValueError("only a video that is scheduled on YouTube can be changed here")
+    return up
+
+
+def reschedule(upload_id: int, text: str) -> dict:
+    """Move a scheduled video to a new time (no offset = the channel's timezone, at least 15 minutes ahead)."""
+    up = _scheduled(upload_id)
+    when = parse_when(up["channel"], text)
+    _set_status(_service(config(up["channel"])), up["video_id"], {"privacyStatus": "private", "publishAt": when})
+    db.update_upload(upload_id, publish_at=when)
+    return db.get_upload(upload_id)
+
+
+def cancel_schedule(upload_id: int) -> dict:
+    """Clear the publish time. The video stays on YouTube as a private video (never deleted) and leaves the Calendar."""
+    up = _scheduled(upload_id)
+    _set_status(_service(config(up["channel"])), up["video_id"], {"privacyStatus": "private"})
+    db.update_upload(upload_id, mode="private")
+    return db.get_upload(upload_id)
+
+
+def sync() -> dict:
+    """Make the app agree with YouTube for every scheduled upload: deleted there -> dropped, new time -> updated, unscheduled or already public -> no longer scheduled."""
+    changed, errors, by_channel = [], [], {}
+    for u in db.scheduled_uploads():
+        by_channel.setdefault(u["channel"], []).append(u)
+    for name, rows in by_channel.items():
+        try:
+            yt, found = _service(config(name)), {}
+            for i in range(0, len(rows), 50):
+                ids = ",".join(r["video_id"] for r in rows[i:i + 50])
+                found.update({v["id"]: v["status"] for v in yt.videos().list(part="status", id=ids, maxResults=50).execute().get("items", [])})
+        except Exception as e:  # not signed in, network, quota: say so and leave this channel as it is
+            errors.append(f"{name}: {e}"[:300])
+            continue
+        for u in rows:
+            st, label = found.get(u["video_id"]), u["job_dir"].split("/")[-1]
+            if st is None:
+                db.delete_upload(u["id"])
+                changed.append(f"{label}: deleted on YouTube, so it left the Calendar")
+            elif st.get("privacyStatus") != "private":
+                db.update_upload(u["id"], status="published")
+                changed.append(f"{label}: already {st.get('privacyStatus')} on YouTube")
+            elif not st.get("publishAt"):
+                db.update_upload(u["id"], mode="private")
+                changed.append(f"{label}: no publish time on YouTube, so it left the Calendar")
+            elif (at := _utc(dt.datetime.fromisoformat(st["publishAt"].replace("Z", "+00:00")))) != u["publish_at"]:
+                db.update_upload(u["id"], publish_at=at)
+                changed.append(f"{label}: moved to {local_time(name, at)} on YouTube")
+    return {"changed": changed, "errors": errors}
 
 
 def upload(job_dir: Path, name: str, publish_at: str, log=print) -> dict:

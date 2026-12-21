@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, localParts, monthGrid, shiftMonth, slotsOn, weekDays, weekdayOf } from "./calendar";
+import { addDays, localParts, monthGrid, shiftMonth, weekDays, weekdayOf } from "./calendar";
 
 describe("calendar", () => {
   it("adds days across month and year ends", () => {
@@ -21,13 +21,6 @@ describe("calendar", () => {
     expect(monthGrid("2026-02-10").length).toBe(5); // Feb 2026 starts on a Sunday: Mon 26 Jan .. Sun 1 Mar
     expect(shiftMonth("2026-12-15", 1)).toBe("2027-01-01");
     expect(shiftMonth("2026-01-31", -1)).toBe("2025-12-01");
-  });
-
-  it("reads channel slots", () => {
-    expect(slotsOn("2026-12-21", ["daily 18:00"])).toEqual(["18:00"]);
-    expect(slotsOn("2026-12-21", ["mon,thu 09:30", "daily 18:00"])).toEqual(["09:30", "18:00"]);
-    expect(slotsOn("2026-12-22", ["mon,thu 09:30"])).toEqual([]);
-    expect(slotsOn("2026-12-22", ["sat 18:00", "sat 18:00"])).toEqual([]);
   });
 
   it("puts a UTC time on the channel clock", () => {

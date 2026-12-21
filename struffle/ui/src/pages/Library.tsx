@@ -1,6 +1,6 @@
 import { Copy, FolderOpen, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { ScheduleDialog } from "@/components/ScheduleDialog";
+import { UploadButtons } from "@/components/UploadDialog";
 import { Button, Card, Input, Notice, Select, StatusBadge } from "@/components/ui";
 import { api, type Channel, type Job } from "@/lib/api";
 import { channelColour, clock, matches, NAMES, SORTS, when } from "@/lib/format";
@@ -23,7 +23,6 @@ function CopyRow({ label, text, children }: { label: string; text: string; child
 function Detail({ id, channels, onChanged }: { id: number; channels: Channel[]; onChanged: () => void }) {
   const { data: job, reload } = useApi(() => api.job(id), [id], 3000);
   const { data: post, error: postError } = useApi(() => api.post(id), [id, job?.status]);
-  const [dialog, setDialog] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   if (!job) return <Card className="text-sm text-muted">Loading…</Card>;
@@ -38,7 +37,7 @@ function Detail({ id, channels, onChanged }: { id: number; channels: Channel[]; 
         <Button variant="ghost" className="-ml-2 px-2" onClick={() => go("library")}>← All videos</Button>
         {job.video ? <video key={job.video} src={job.video} poster={job.poster ?? undefined} controls className="w-full rounded-lg" /> : <p className="text-sm text-muted">No video file yet ({job.status}).</p>}
         <div className="flex flex-wrap gap-2">
-          <Button variant="primary" disabled={job.status !== "done"} onClick={() => setDialog(true)}>Upload to YouTube</Button>
+          <UploadButtons job={job} channels={channels} onDone={(m) => { setNote(m); reload(); onChanged(); }} />
           <Button disabled={job.imported || !["done", "failed"].includes(job.status)} title={job.imported ? "Made outside the app, so its inputs are unknown" : ""}
             onClick={() => act(async () => { await api.rerender(id); go("create", { job: id }); })}>Rerender</Button>
           <Button onClick={() => act(() => api.openFolder(id))}><FolderOpen size={15} /> Open folder</Button>
@@ -61,7 +60,6 @@ function Detail({ id, channels, onChanged }: { id: number; channels: Channel[]; 
           )}
         </>) : <p className="text-sm text-muted">{postError || "The title and description are written when the video finishes."}</p>}
       </Card>
-      {dialog && <ScheduleDialog job={job} channels={channels} onClose={() => setDialog(false)} onDone={(m) => { setNote(m); onChanged(); }} />}
     </div>
   );
 }

@@ -35,10 +35,10 @@ export const Label = ({ title, hint, children }: { title: string; hint?: string;
 export const Notice = ({ children, tone = "error" }: { children: ReactNode; tone?: "error" | "info" }) =>
   children ? <p className={cn("rounded-lg px-3 py-2 text-sm", tone === "error" ? "bg-red-500/10 text-red-300" : "bg-raised text-muted")}>{children}</p> : null;
 
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={onClose}>
-      <div className="w-full max-w-md space-y-4 rounded-xl border border-line bg-panel p-6" onMouseDown={(e) => e.stopPropagation()}>
+      <div className={cn("max-h-[92vh] w-full space-y-4 overflow-y-auto rounded-xl border border-line bg-panel p-6", wide ? "max-w-2xl" : "max-w-md")} onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">{title}</h2>
           <button onClick={onClose} aria-label="Close" className="text-muted hover:text-white"><X size={18} /></button>
