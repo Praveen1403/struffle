@@ -36,3 +36,10 @@ export function localParts(iso: string, timeZone: string): { day: string; time: 
 }
 
 export const today = (timeZone: string) => localParts(new Date().toISOString(), timeZone).day;
+
+/** "HH:MM" (24-hour) <-> 12-hour parts, for the time picker. */
+export const to24 = (h12: number, minute: string, pm: boolean) => `${String((h12 % 12) + (pm ? 12 : 0)).padStart(2, "0")}:${minute}`;
+export function from24(time: string): { h12: number; minute: string; pm: boolean } {
+  const [h, m] = time.split(":").map(Number);
+  return { h12: h % 12 || 12, minute: String(m).padStart(2, "0"), pm: h >= 12 };
+}

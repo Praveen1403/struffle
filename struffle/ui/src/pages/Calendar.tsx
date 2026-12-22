@@ -1,7 +1,8 @@
 import { ChevronLeft, ChevronRight, ExternalLink, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { UploadButtons } from "@/components/UploadDialog";
-import { Button, Dialog, Input, Label, Notice } from "@/components/ui";
+import { DateTimePicker } from "@/components/DateTimePicker";
+import { Button, Dialog, Notice } from "@/components/ui";
 import { api, type Upload } from "@/lib/api";
 import { addDays, localParts, monthGrid, shiftMonth, today, weekDays } from "@/lib/calendar";
 import { channelColour } from "@/lib/format";
@@ -123,10 +124,7 @@ export function Calendar() {
       {edit && (
         <Dialog title="Change time" onClose={() => setEdit(null)}>
           <p className="line-clamp-2 text-sm text-muted">{titleOf(edit.upload)}</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Label title="Date"><Input type="date" value={edit.date} onChange={(e) => setEdit({ ...edit, date: e.target.value })} /></Label>
-            <Label title="Time" hint={`In ${tzOf(edit.upload.channel)}. At least 15 minutes from now.`}><Input type="time" value={edit.time} onChange={(e) => setEdit({ ...edit, time: e.target.value })} /></Label>
-          </div>
+          <DateTimePicker date={edit.date} time={edit.time} tz={tzOf(edit.upload.channel)} hint={`In ${tzOf(edit.upload.channel)}. At least 15 minutes from now.`} onChange={(v) => setEdit({ ...edit, ...v })} />
           <Notice>{error}</Notice>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setEdit(null)}>Cancel</Button>

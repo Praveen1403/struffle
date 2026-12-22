@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, localParts, monthGrid, shiftMonth, weekDays, weekdayOf } from "./calendar";
+import { addDays, from24, localParts, monthGrid, shiftMonth, to24, weekDays, weekdayOf } from "./calendar";
 
 describe("calendar", () => {
   it("adds days across month and year ends", () => {
@@ -26,5 +26,15 @@ describe("calendar", () => {
   it("puts a UTC time on the channel clock", () => {
     expect(localParts("2026-12-25T12:30:00Z", "Asia/Kolkata")).toEqual({ day: "2026-12-25", time: "18:00" });
     expect(localParts("2026-12-25T20:00:00Z", "Asia/Kolkata")).toEqual({ day: "2026-12-26", time: "01:30" });
+  });
+
+  it("converts between the 12-hour picker and 24-hour times", () => {
+    expect(to24(12, "00", false)).toBe("00:00");
+    expect(to24(12, "30", true)).toBe("12:30");
+    expect(to24(6, "00", true)).toBe("18:00");
+    expect(to24(11, "30", false)).toBe("11:30");
+    expect(from24("00:30")).toEqual({ h12: 12, minute: "30", pm: false });
+    expect(from24("18:00")).toEqual({ h12: 6, minute: "00", pm: true });
+    expect(from24("12:00")).toEqual({ h12: 12, minute: "00", pm: true });
   });
 });

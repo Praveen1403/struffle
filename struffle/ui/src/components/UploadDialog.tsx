@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Channel, type Job } from "@/lib/api";
 import { matches, SORTS, when } from "@/lib/format";
 import { useApi } from "@/lib/useApi";
+import { DateTimePicker } from "./DateTimePicker";
 import { Button, Dialog, Input, Label, Notice, Select, Textarea } from "./ui";
 
 const CATEGORIES: [string, string][] = [["1", "Film & Animation"], ["2", "Autos & Vehicles"], ["10", "Music"], ["15", "Pets & Animals"], ["17", "Sports"], ["19", "Travel & Events"], ["20", "Gaming"], ["22", "People & Blogs"], ["23", "Comedy"], ["24", "Entertainment"], ["25", "News & Politics"], ["26", "Howto & Style"], ["27", "Education"], ["28", "Science & Technology"], ["29", "Nonprofits & Activism"]];
@@ -120,10 +121,9 @@ function Form({ mode, job, title: heading, channels, onBack, onClose, onDone }: 
         <span>Made for kids<span className="block text-xs text-muted">YouTube requires this answer. Tick it only if the video is made for children.</span></span>
       </label>
       {mode === "later" && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Label title="Date"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Label>
-          <Label title="Time" hint={picked ? `In ${picked.timezone}. At least 15 minutes from now.` : "Choose a channel to see its timezone."}><Input type="time" value={time} onChange={(e) => setTime(e.target.value)} /></Label>
-          <p className="text-xs text-muted sm:col-span-2">It uploads now as private. YouTube makes it public at that time.</p>
+        <div className="space-y-2">
+          <DateTimePicker date={date} time={time} tz={picked?.timezone} onChange={(v) => { setDate(v.date); setTime(v.time); }}
+            hint={`${picked ? `In ${picked.timezone}. At least 15 minutes from now.` : "Choose a channel to see its timezone."} It uploads now as private. YouTube makes it public at that time.`} />
         </div>
       )}
       {sure && <Notice>Make it public on {channel} right now? Anyone can watch it as soon as YouTube finishes processing.</Notice>}
