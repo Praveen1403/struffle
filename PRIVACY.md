@@ -23,7 +23,7 @@ It does not read comments or who the subscribers are.
 - The sign-in token is saved in a file on the owner's computer. It is never uploaded, shown in the app, or put in the code.
 - Videos and their text are sent only to YouTube, through Google's YouTube Data API.
 - There is no developer server. The developer cannot see the owner's token, videos or channel.
-- Struffle has no analytics, no ads and no tracking.
+- Struffle has no analytics, no ads and no tracking. The voice engine it uses (Microsoft's ONNX Runtime) reports usage to Microsoft by default; Struffle turns that off.
 - Nothing is sold, shared or transferred to third parties.
 
 ## Google API Services User Data Policy

@@ -1,13 +1,16 @@
 """Script lines -> one loudness-normalised voice.wav plus exact per-line time spans."""
 import hashlib
 import json
+import os
 import subprocess
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
-from kokoro_onnx import Kokoro
+
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"  # the voice engine reports usage to Microsoft unless this is set before it loads
+from kokoro_onnx import Kokoro  # noqa: E402
 
 MODELS = Path(__file__).resolve().parents[2] / "models"
 VOICE_LAB = Path(__file__).resolve().parents[3] / "voice-lab"  # own venv: the Indic-Speak model needs mlx and torch

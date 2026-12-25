@@ -28,7 +28,7 @@ jobs:
       - name: Tools (Mac, Intel)
         if: runner.os == 'macOS' && runner.arch == 'X64'
         run: |
-          curl -fsSLO https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-15-Sequoia.pkg
+          curl --retry 5 --retry-all-errors -fsSLO https://github.com/macports/macports-base/releases/download/v2.12.7/MacPorts-2.12.7-15-Sequoia.pkg
           sudo installer -pkg MacPorts-2.12.7-15-Sequoia.pkg -target /
           echo "/opt/local/bin" >> "$GITHUB_PATH"
           sudo /opt/local/bin/port -bN install cmake ffmpeg nodejs22 npm10
@@ -37,7 +37,7 @@ jobs:
           cmake -S ~/whisper.cpp -B ~/whisper.cpp/build -DBUILD_SHARED_LIBS=OFF -DGGML_METAL=OFF
           cmake --build ~/whisper.cpp/build -j --target whisper-cli
           sudo cp ~/whisper.cpp/build/bin/whisper-cli /usr/local/bin/
-          curl -LsSf https://astral.sh/uv/install.sh | sh
+          curl --retry 5 --retry-all-errors -LsSf https://astral.sh/uv/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Tools (Mac)
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
@@ -53,8 +53,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt update && sudo apt install -y git curl ffmpeg cmake build-essential libnss3 libdbus-1-3 libatk1.0-0 libasound2t64 libxrandr2 libxkbcommon-dev libxfixes3 libxcomposite1 libxdamage1 libgbm-dev libcups2 libcairo2 libpango-1.0-0 libatk-bridge2.0-0
-          curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs
-          curl -LsSf https://astral.sh/uv/install.sh | sh
+          curl --retry 5 --retry-all-errors -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs
+          curl --retry 5 --retry-all-errors -LsSf https://astral.sh/uv/install.sh | sh
           git clone --depth 1 https://github.com/ggml-org/whisper.cpp ~/whisper.cpp
           cmake -S ~/whisper.cpp -B ~/whisper.cpp/build -DBUILD_SHARED_LIBS=OFF
           cmake --build ~/whisper.cpp/build -j --target whisper-cli

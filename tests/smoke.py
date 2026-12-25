@@ -1,7 +1,9 @@
 """A real check of this computer: makes a short video, an episode and a thumbnail. Needs `struffle setup`, but no AI, key or account.
 Run: uv run python tests/smoke.py"""
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from struffle import episode, make, painting
@@ -28,6 +30,16 @@ assert "captions" in stages and 3 < episode.seconds(short) < 15, episode.seconds
 ffmpeg("-i", short, HERE / "voice.wav")
 words = " ".join(w["text"] for w in align(HERE / "voice.wav"))
 assert "boat" in words.lower(), words
+
+# the voice engine must not report usage. It never does on test machines, so give it an environment that does not look like one
+home = HERE / "home"
+home.mkdir()
+env = {k: v for k, v in os.environ.items() if k.upper() in ("PATH", "SYSTEMROOT", "TEMP", "TMP")}
+env |= dict.fromkeys(("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CACHE_HOME"), str(home))
+speak = "import sys; from pathlib import Path; from struffle.voice import make_voice; make_voice(['Hello.'], Path(sys.argv[1]))"
+subprocess.run([sys.executable, "-c", speak, str(HERE / "quiet.wav")], check=True, env=env)
+reports = [p for p in home.rglob("*") if ".onnxruntime" in p.parts and p.is_file()]
+assert not reports, f"the voice engine saved usage reports: {reports}"
 
 # an episode: joins two clips and adds a title card
 for i, colour in enumerate(("red", "blue")):
