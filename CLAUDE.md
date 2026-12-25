@@ -12,6 +12,7 @@ One local app for YouTube Shorts, long-form videos and scheduled uploads. The bu
 
 ## Commands (run in this folder)
 - Tests: `.venv/bin/python -m pytest -q`. On this machine `uv run pytest` fails through a shell wrapper, so use the venv python.
+- Real check (voice, captions, renders, no AI): `.venv/bin/python tests/smoke.py`. GitHub runs the tests and this on Mac, Windows and Linux after every push.
 - Install deps: `uv add <pkg>`, then `uv sync`.
 - CLI: `uv run struffle --help` (setup, serve, make, landscape, paint, episode, batch, script, ideas, scout, strategy, auth, publish).
 - UI (in `ui/`): `npx tsc --noEmit`, `npx vitest run`, `npm run build`.
@@ -19,6 +20,7 @@ One local app for YouTube Shorts, long-form videos and scheduled uploads. The bu
 
 ## Rules
 - **Start every phase by reading the files it touches.** Begin in plan mode and state which files you will change before editing.
+- **Works on Mac, Windows and Linux.** Start npm and npx with `make.run_node`, read and write text with `encoding="utf-8"`, save paths with `.as_posix()`, and draw text with Remotion, not ffmpeg.
 - **Smallest change that works.** Reuse the existing stage modules. Don't rewrite working logic, don't add abstractions "for later", don't add Docker, n8n, Postgres, Redis or Celery.
 - **The CLI must keep working** after every phase. The API and UI call the same functions.
 - **One job at a time.** The Mac has 24 GB shared by the LLM, TTS, whisper and Remotion. Never render in parallel.

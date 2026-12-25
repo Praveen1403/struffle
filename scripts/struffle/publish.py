@@ -102,7 +102,7 @@ def auth(name: str, log=print) -> None:
     from googleapiclient.discovery import build
 
     c = config(name)
-    client = json.loads(SECRET.read_text())
+    client = json.loads(SECRET.read_text(encoding="utf-8"))
     redirect = client[next(iter(client))]["redirect_uris"][0]
     u = urlparse(redirect)
     # shortcut: uses the client's first registered redirect address and needs it to be http://localhost:<port>/...; add a Desktop client if that changes
@@ -123,7 +123,7 @@ def auth(name: str, log=print) -> None:
         raise RuntimeError(f"signed in as {title} ({handle}) but {name} expects {c['handle']}: token not saved")
     token = ROOT / c["token"]
     token.parent.mkdir(parents=True, exist_ok=True)
-    with os.fdopen(os.open(token, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+    with os.fdopen(os.open(token, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
         fh.write(creds.to_json())
     log(f"signed in as {title} ({handle}); token saved for {name}")
 
@@ -137,7 +137,7 @@ def _service(c: dict, api: str = "youtube", version: str = "v3"):
     creds = Credentials.from_authorized_user_file(str(token))  # keeps the access it was given: asking for new SCOPES here would break older sign-ins
     if not creds.valid:
         creds.refresh(Request())
-        token.write_text(creds.to_json())
+        token.write_text(creds.to_json(), encoding="utf-8")
     return build(api, version, credentials=creds)
 
 
@@ -218,7 +218,7 @@ def next_free_slot(name: str, now: dt.datetime | None = None) -> str:
 
 def _rel(job_dir: Path) -> str:
     try:
-        return str(job_dir.resolve().relative_to(ROOT.resolve()))
+        return job_dir.resolve().relative_to(ROOT.resolve()).as_posix()
     except ValueError:
         return str(job_dir.resolve())
 

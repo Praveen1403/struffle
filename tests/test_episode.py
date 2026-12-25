@@ -21,7 +21,7 @@ def test_dialogue_matches_each_files_own_word_count():
     import re
     wrong = {}
     for p in MINE:
-        want = int(re.search(r"Spoken words:\*\* (\d+)", p.read_text())[1])
+        want = int(re.search(r"Spoken words:\*\* (\d+)", p.read_text(encoding="utf-8"))[1])
         if len(read_episode(p)["words"]) != want:
             wrong[p.stem] = (len(read_episode(p)["words"]), want)
     assert not wrong
@@ -57,17 +57,18 @@ def test_post_never_uses_the_shorts_handle(monkeypatch):
 
 def test_other_files_are_rejected_and_hook_is_optional(tmp_path):
     bad = tmp_path / "x.md"
-    bad.write_text("# notes")
+    bad.write_text("# notes", encoding="utf-8")
     with pytest.raises(ValueError):
         read_episode(bad)
-    assert build_props("/v.mp4", [], None, 33)["hook"] is None
+    p = build_props("/v.mp4", [], None, 33, "Will it float?")
+    assert p["hook"] is None and p["card"] == {"text": "Will it float?", "startSec": 31}
 
 
 @needs_storyboards
 def test_flow_prompts_keep_every_line_and_at_most_4_characters():
     import re
     for p in MINE:
-        for shot in re.split(r"^### Shot ", p.read_text(), flags=re.M)[1:-1]:  # the last one is the title card
+        for shot in re.split(r"^### Shot ", p.read_text(encoding="utf-8"), flags=re.M)[1:-1]:  # the last one is the title card
             if "**Reuse:**" in shot:  # an earlier episode's clip, so there is nothing to generate
                 continue
             prompt = re.search(r"```\n(.*?)\n```", shot, re.S)[1]

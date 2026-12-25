@@ -22,7 +22,7 @@ def _video(vid, views, days=10, claimed=False, licence="youtube"):
 
 @pytest.fixture
 def yt(tmp_path, monkeypatch):
-    (tmp_path / "a.json").write_text("{}")
+    (tmp_path / "a.json").write_text("{}", encoding="utf-8")
     fake = MagicMock()
     monkeypatch.setattr(agents, "ROOT", tmp_path)
     monkeypatch.setattr(db, "PATH", tmp_path / "t.db")
@@ -82,7 +82,7 @@ def test_scout_drops_old_rows_and_a_refresh_keeps_the_verdict(yt):
 
 def test_analyse_judges_new_rows_once_and_drops_repeats(yt, monkeypatch, tmp_path):
     topics = tmp_path / "topics.txt"
-    topics.write_text("# drinking warm water before breakfast every morning\n")
+    topics.write_text("# drinking warm water before breakfast every morning\n", encoding="utf-8")
     yt.finds(_video("v1", 40), _video("v2", 30), _video("v3", 20), _video("v4", 10))
     agents.scout("a", "sleep")
     ask = _answers(monkeypatch,
@@ -119,7 +119,7 @@ def test_command_shows_the_videos_even_when_the_ai_fails(yt, monkeypatch):
 @pytest.fixture
 def channel(yt, tmp_path, monkeypatch):
     """A channel with 6 Shorts and 6 long videos; s0 and l0 have the most views."""
-    (tmp_path / "a.json").write_text(json.dumps({"scopes": publish.SCOPES}))
+    (tmp_path / "a.json").write_text(json.dumps({"scopes": publish.SCOPES}), encoding="utf-8")
     rows = [[f"{k[0]}{i}", k, 1000 - i, 50.5, 2, 1] for k in ("shorts", "long") for i in range(6)]
     yt.rows, yt.private, yt.ages, yt.uploads = rows, set(), {}, []
     yt.channels.return_value.list.return_value.execute.return_value = {"items": [{"contentDetails": {"relatedPlaylists": {"uploads": "UU"}}}]}
@@ -163,7 +163,7 @@ def test_performance_stops_without_access_or_with_too_few_videos(channel, tmp_pa
     channel.rows = []
     with pytest.raises(ValueError, match="has 0 public"):
         agents.performance("a")
-    (tmp_path / "a.json").write_text(json.dumps({"scopes": publish.SCOPES[:2]}))
+    (tmp_path / "a.json").write_text(json.dumps({"scopes": publish.SCOPES[:2]}), encoding="utf-8")
     with pytest.raises(ValueError, match="struffle auth a"):
         agents.performance("a")
 
@@ -172,7 +172,7 @@ def test_strategy_sends_the_numbers_and_saves_new_topics(channel, monkeypatch, t
     ask = MagicMock(return_value={"pattern": "calm wins", "topics": ["quiet evenings make tomorrow easier", "already have this exact topic"]})
     monkeypatch.setattr("struffle.llm.ask", ask)
     topics = tmp_path / "topics.txt"
-    topics.write_text("already have this exact topic\n")
+    topics.write_text("already have this exact topic\n", encoding="utf-8")
     assert agents.strategy(agents.performance("a"), 5, topics) == ("calm wins", ["quiet evenings make tomorrow easier"])
     assert make.read_topics(topics) == ["already have this exact topic", "quiet evenings make tomorrow easier"]
     prompt, schema = ask.call_args.args[0][0]["content"], ask.call_args.args[2]

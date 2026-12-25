@@ -27,7 +27,7 @@ def _indic(lines: list[str], voice: str, keep: Path) -> list[tuple[np.ndarray, i
     todo = [{"text": t, "wav": str(w.resolve())} for t, w in zip(lines, wavs) if not w.exists()]
     if todo:
         jobs = keep / "todo.json"
-        jobs.write_text(json.dumps(todo, ensure_ascii=False))
+        jobs.write_text(json.dumps(todo, ensure_ascii=False), encoding="utf-8")
         subprocess.run([str(VOICE_LAB / ".venv/bin/python"), str(VOICE_LAB / "speak.py"), voice, str(jobs.resolve())], check=True)
         jobs.unlink()
     return [sf.read(w, dtype="float32") for w in wavs]

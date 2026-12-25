@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -132,11 +133,14 @@ def _cli(name, messages, system, schema, images, wait) -> dict:
         prompt += "\n\nFirst use the Read tool to look at every image file: " + ", ".join(i.name for i in images)
     pick = ["--model", model(name)] if model(name) else []  # else your CLI default
     # lean flags: without them every call also sends ~38k tokens of plugins, tools and skills
-    cmd = ["claude", "-p", prompt, "--system-prompt", system, "--safe-mode", "--tools", "Read" if images else "",
+    claude = shutil.which("claude") or "claude"
+    if claude.lower().endswith((".cmd", ".bat")):  # these go through cmd.exe, which breaks long prompts
+        raise AIError("this Claude command line came from npm, which does not work here on Windows. Install it with: irm https://claude.ai/install.ps1 | iex")
+    cmd = [claude, "-p", prompt, "--system-prompt", system, "--safe-mode", "--tools", "Read" if images else "",
            "--no-session-persistence", "--output-format", "json", *pick]
     for _ in range(LIMIT_TRIES if wait else 1):
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=600, cwd=images[0].parent if images else None)
+            out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=600, cwd=images[0].parent if images else None)
         except FileNotFoundError:
             raise AIError("the Claude command line is not installed. Install it, or pick another AI in Settings.")
         try:

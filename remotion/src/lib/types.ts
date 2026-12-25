@@ -77,6 +77,7 @@ export interface ShortVideoProps {
   subtitles: SubtitleConfig | null;
   hook: HookConfig | null;
   effects: EffectsConfig | null;
+  card: { text: string; startSec: number } | null; // title card at the end
 }
 
 // --- Zod schemas for validation (used by render service) ---
@@ -136,4 +137,5 @@ export const shortVideoPropsSchema = z.object({
   subtitles: subtitleConfigSchema.nullable(),
   hook: hookConfigSchema.nullable(),
   effects: effectsConfigSchema.nullable(),
+  card: z.object({ text: z.string(), startSec: z.number().min(0) }).nullable(),
 });

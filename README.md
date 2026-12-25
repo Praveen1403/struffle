@@ -1,5 +1,7 @@
 # Struffle
 
+[![Works on](https://github.com/Praveen1403/struffle/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/Praveen1403/struffle/actions/workflows/check.yml)
+
 **Type a topic, get a finished video.** Struffle writes the script, records the voice-over, adds word-by-word captions, finds the footage, renders the video, and can schedule it on your YouTube channel.
 
 It runs on your own computer. There is no website, no sign-up and no Struffle server: your videos, keys and YouTube sign-in stay with you. You work in a local web page, or in the terminal.
@@ -14,7 +16,7 @@ It runs on your own computer. There is no website, no sign-up and no Struffle se
 | Make a 1 to 10 minute widescreen video on any topic | **Create → Landscape** |
 | Turn your own pictures of a painting into a narrated Hindi explainer | **Create → Landscape**, then add images under Options |
 | Join your own clips into an episode, with captions, title card and music | `struffle episode` ([guide](docs/guide.md)) |
-| Make a whole list of Shorts overnight | `./scripts/run_all.sh` |
+| Make a whole list of Shorts overnight | `./scripts/run_all.sh`, or `scripts\run_all.cmd` on Windows |
 | Get new topics when you run out | **Ideas** |
 | See which videos on a subject are popular, and which ideas suit your channel | **Ideas → Find viral videos** |
 | Get topics based on what already worked on your channel | **Ideas → Learn from my channel** |
@@ -77,33 +79,109 @@ This 42 second Short was made from one line, "why cats knead soft blankets". It 
 
 ## Install
 
-You need about 2 GB of free disk space. Struffle is made and tested on a Mac with Apple silicon. Linux should work, and Windows through WSL, but neither has been tested.
+Pick your computer and run its commands in order. You need about 3 GB of free disk space.
 
-**1. Install the tools.** On a Mac with [Homebrew](https://brew.sh):
+- [Mac with Apple silicon](#mac-with-apple-silicon) (M1 or newer)
+- [Mac with Intel](#mac-with-intel)
+- [Windows](#windows)
+- [Linux](#linux)
+
+The last command downloads about 500 MB of voice and caption models. It is safe to run again.
+
+### Mac with Apple silicon
+Needs macOS 15 or newer. Open **Terminal**. If you don't have [Homebrew](https://brew.sh), install it first.
+
+**1. Install the tools**
 ```bash
-brew install uv ffmpeg node whisper-cpp
+brew install git uv ffmpeg node whisper-cpp
 ```
-On Linux, install [uv](https://docs.astral.sh/uv/), ffmpeg and Node.js 20 or newer, and build `whisper-cli` from [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
-
-**2. Get the code.**
+**2. Get Struffle and set it up**
 ```bash
 git clone https://github.com/Praveen1403/struffle.git
-```
-```bash
 cd struffle
-```
-
-**3. Set it up.** This downloads about 500 MB of voice and caption models, and is safe to run again:
-```bash
 uv run struffle setup
 ```
 
-**4. Start it**, then open http://127.0.0.1:8765
+### Mac with Intel
+Needs macOS 15 or newer. Not sure which Mac you have? Open the Apple menu, then **About This Mac**: it shows "Intel" or "Apple M".
+
+**1. Install [MacPorts](https://www.macports.org/install.php)** (Homebrew no longer has ready-made tools for Intel Macs), then open a new **Terminal** and install the tools
+```bash
+sudo port -bN install cmake ffmpeg nodejs22 npm10
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+**2. Build the caption tool**, [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+```bash
+git clone --depth 1 https://github.com/ggml-org/whisper.cpp
+cmake -S whisper.cpp -B whisper.cpp/build -DBUILD_SHARED_LIBS=OFF -DGGML_METAL=OFF
+cmake --build whisper.cpp/build -j --target whisper-cli
+sudo mkdir -p /usr/local/bin && sudo cp whisper.cpp/build/bin/whisper-cli /usr/local/bin/
+```
+**3. Open a new Terminal**, then get Struffle and set it up
+```bash
+git clone https://github.com/Praveen1403/struffle.git
+cd struffle
+uv run struffle setup
+```
+
+### Windows
+Needs Windows 10 or 11. Open **PowerShell** from the Start menu, not as administrator.
+
+**1. Install [Scoop](https://scoop.sh)**, which installs the tools. Skip this if you have it.
+```powershell
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression
+```
+**2. Install the tools**
+```powershell
+scoop install git uv ffmpeg nodejs-lts whisper-cpp
+```
+**3. Get Struffle and set it up**
+```powershell
+git clone https://github.com/Praveen1403/struffle.git
+cd struffle
+uv run struffle setup
+```
+
+### Linux
+These commands are for Ubuntu 24.04. Other systems need the same tools under their own package names.
+
+**1. Install the tools**
+```bash
+sudo apt update && sudo apt install -y git curl ffmpeg cmake build-essential libnss3 libdbus-1-3 libatk1.0-0 libasound2t64 libxrandr2 libxkbcommon-dev libxfixes3 libxcomposite1 libxdamage1 libgbm-dev libcups2 libcairo2 libpango-1.0-0 libatk-bridge2.0-0
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt install -y nodejs
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+**2. Build the caption tool**, [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
+```bash
+git clone --depth 1 https://github.com/ggml-org/whisper.cpp
+cmake -S whisper.cpp -B whisper.cpp/build -DBUILD_SHARED_LIBS=OFF
+cmake --build whisper.cpp/build -j --target whisper-cli
+sudo cp whisper.cpp/build/bin/whisper-cli /usr/local/bin/
+```
+**3. Open a new terminal**, then get Struffle and set it up
+```bash
+git clone https://github.com/Praveen1403/struffle.git
+cd struffle
+uv run struffle setup
+```
+
+## Start it
+
+The same on every computer. Run it in the `struffle` folder, then open http://127.0.0.1:8765
 ```bash
 uv run struffle serve
 ```
+Open **Settings**, pick an AI and press **Test**. Then go to **Create**, type a topic and press **Make**. To stop Struffle, press Ctrl+C in the terminal.
 
-**5. Make your first video.** Open **Settings**, pick an AI and press **Test**. Then go to **Create**, type a topic and press **Make**.
+## Update
+
+Stop Struffle first. Then, in the `struffle` folder:
+```bash
+git pull
+uv run struffle setup
+```
+Your videos, keys and settings stay as they are.
 
 ## Pick an AI
 
@@ -158,7 +236,7 @@ The [guide](docs/guide.md) covers every command, the API, and how to change the 
 
 | Folder | What it holds |
 |---|---|
-| `scripts/` | All the Python code: `struffle/` has the commands, the queue and every step of making a video, and `run_all.sh` makes a whole list of videos |
+| `scripts/` | All the Python code: `struffle/` has the commands, the queue and every step of making a video, and `run_all` makes a whole list of videos |
 | `ui/` | The web page (React) |
 | `remotion/` | The video layouts, captions and effects |
 | `tests/` | Tests for the Python app |

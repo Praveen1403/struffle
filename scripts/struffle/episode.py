@@ -4,20 +4,18 @@ import re
 import shutil
 import subprocess
 import tempfile
-import textwrap
 from difflib import SequenceMatcher
 from pathlib import Path
 
 from struffle.align import align
-from struffle.make import JOBS, PUBLIC, REMOTION, _rw, no_progress, slugify
+from struffle.make import JOBS, PUBLIC, REMOTION, _rw, no_progress, run_node, slugify
 
-FONT = PUBLIC / "fonts" / "NotoSerif-Bold.ttf"
 FIT = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,format=yuv420p"
 
 
 def read_episode(path: Path) -> dict:
     """Title, lesson, opening text and title card from a storyboard file."""
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     head = re.search(r"^# S(\d+) EP (\d+): (.+)$", text, re.M)
     lesson = re.search(r"^\*\*Lesson:\*\* (.+)$", text, re.M)
     topic = re.search(r"\*\*(?:AI t|T)opic:\*\* (.+)$", text, re.M)
@@ -73,9 +71,10 @@ def post_text(ep: dict) -> str:
             f"\n\nTAGS\n{', '.join([*tags, ep['topic'].lower().replace(',', '')])}\n")
 
 
-def build_props(video_url: str, captions: list[dict], hook: str | None, total_s: float) -> dict:
+def build_props(video_url: str, captions: list[dict], hook: str | None, total_s: float, card: str) -> dict:
     return {
         "videoUrl": video_url, "durationInFrames": int(total_s * 30), "fps": 30, "width": 1080, "height": 1920, "effects": None,
+        "card": {"text": card, "startSec": max(0, total_s - card_seconds(card))},
         "hook": {"text": hook, "position": "top", "size": "M", "entranceAnimation": "spring", "displayDurationSec": 2.5} if hook else None,
         "subtitles": {
             "captions": captions, "position": "lower",
@@ -99,13 +98,11 @@ def _ffmpeg(*args) -> None:
 
 
 def join(clips: list[Path], card: str, music: Path | None, out: Path, tmp: Path) -> None:
-    """Clips back to back, then the title card, then music under everything."""
+    """Clips back to back, then an empty title card (Remotion adds its words), then music under everything."""
     n, card_s = len(clips), card_seconds(card)
-    (tmp / "card.txt").write_text(textwrap.fill(card, 20))
     inputs = [a for c in clips for a in ("-i", c)]
     parts = [f"[{i}:v]{FIT}[v{i}];[{i}:a]aresample=48000,aformat=channel_layouts=stereo[a{i}]" for i in range(n)]
-    parts.append(f"color=c=0x0B1640:s=1080x1920:r=30:d={card_s},drawtext=fontfile={FONT}:textfile={tmp / 'card.txt'}:expansion=none"
-                 f":fontsize=84:fontcolor=white:line_spacing=20:text_align=C:x=(w-text_w)/2:y=(h-text_h)/2,format=yuv420p,setsar=1[v{n}]")
+    parts.append(f"color=c=0x0B1640:s=1080x1920:r=30:d={card_s},format=yuv420p,setsar=1[v{n}]")
     parts.append(f"anullsrc=r=48000:cl=stereo:d={card_s}[a{n}]")
     parts.append("".join(f"[v{i}][a{i}]" for i in range(n + 1)) + f"concat=n={n + 1}:v=1:a=1[v][a]")
     _ffmpeg(*inputs, "-filter_complex", ";".join(parts), "-map", "[v]", "-map", "[a]", "-crf", 16, "-c:a", "pcm_s16le", tmp / "joined.mov")
@@ -138,16 +135,15 @@ def make_episode(episode: Path, clips: list[Path], music: Path | None, log=print
             log("[2/3] captions")
             progress("captions", 33)
             captions = captions_for(clips, ep["words"], log)
-            props = build_props(f"/public/jobs/{pub.name}/joined.mp4", captions, ep["hook"], seconds(pub / "joined.mp4"))
+            props = build_props(f"/public/jobs/{pub.name}/joined.mp4", captions, ep["hook"], seconds(pub / "joined.mp4"), ep["card"])
             _rw(tmp / "props.json", props)
             log(f"[3/3] render {props['durationInFrames'] / 30:.0f} s")
             progress("render", 66)
-            subprocess.run(["npx", "remotion", "render", "src/index.ts", "ShortVideo", str(tmp / "render.mp4"), f"--props={tmp / 'props.json'}", "--log=error"],
-                           cwd=REMOTION, check=True)
+            run_node("npx", "remotion", "render", "src/index.ts", "ShortVideo", tmp / "render.mp4", f"--props={tmp / 'props.json'}", "--log=error", cwd=REMOTION)
             shutil.move(tmp / "render.mp4", final)
     finally:
         shutil.rmtree(pub, ignore_errors=True)
-    (job / "post.txt").write_text(post_text(ep))
+    (job / "post.txt").write_text(post_text(ep), encoding="utf-8")
     log(f"done: {final}")
     progress("done", 100)
     return final

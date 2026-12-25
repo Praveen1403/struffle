@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import traceback
 from pathlib import Path
 
@@ -27,6 +28,18 @@ STYLES = {
 app = typer.Typer(add_completion=False, no_args_is_help=True)
 
 
+@app.callback()
+def main():
+    """Topic in, finished video out."""
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="replace")  # a Windows console may not know every letter; that must not stop a video
+
+
+def run_node(*args, **kw) -> None:
+    """Run npm or npx. On Windows these are .cmd files, which only start by their full name."""
+    subprocess.run([shutil.which(args[0]) or args[0], *map(str, args[1:])], check=True, **kw)
+
+
 def no_progress(stage: str, pct: int) -> None:
     """Default for the progress callback every template reports through."""
 
@@ -34,7 +47,7 @@ def no_progress(stage: str, pct: int) -> None:
 def load_env() -> None:
     env = ROOT / ".env"
     if env.exists():
-        for line in env.read_text().splitlines():
+        for line in env.read_text(encoding="utf-8").splitlines():
             line = line.split(" #")[0].strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
@@ -47,10 +60,10 @@ def save_env(changes: dict[str, str]) -> None:
         if re.search(r"[\x00-\x1f\x7f]| #", v):
             raise ValueError(f"{k} cannot hold line breaks or ' #'")
     env = (ROOT / ".env").resolve()
-    lines = env.read_text().splitlines() if env.exists() else []
+    lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
     lines = [l for l in lines if l.split("=", 1)[0].strip() not in changes] + [f"{k}={v}" for k, v in changes.items() if v]
     tmp = env.with_name(".env.tmp")
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:  # keys inside: only you can read it
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:  # keys inside: only you can read it
         fh.write("\n".join(lines) + "\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, env)  # all or nothing, so a crash never leaves half a file
@@ -75,22 +88,22 @@ def short_name(topic: str, n: int = 5) -> str:
 
 
 def read_topics(path: Path) -> list[str]:
-    return [l.strip() for l in path.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]
+    return [l.strip() for l in path.read_text(encoding="utf-8").splitlines() if l.strip() and not l.lstrip().startswith("#")]
 
 
 def known_topics(path: Path) -> list[str]:
     """Every topic in the file, also the ones marked done with #, to check new ones against."""
     if not path.exists():
         return []
-    return read_topics(path) + [l.lstrip("# ").strip() for l in path.read_text().splitlines() if l.startswith("#")]
+    return read_topics(path) + [l.lstrip("# ").strip() for l in path.read_text(encoding="utf-8").splitlines() if l.startswith("#")]
 
 
 def add_topic(path: Path, topic: str) -> bool:
     """Append one topic unless the file already has it."""
     if topic in known_topics(path):
         return False
-    text = path.read_text() if path.exists() else ""
-    with path.open("a") as fh:
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    with path.open("a", encoding="utf-8") as fh:
         fh.write(("\n" if text and not text.endswith("\n") else "") + topic + "\n")
     return True
 
@@ -130,8 +143,8 @@ def build_props(slug: str, script: dict, captions: list[dict], media: list[dict]
 
 def _rw(path: Path, data=None):
     if data is None:
-        return json.loads(path.read_text())
-    path.write_text(json.dumps(data, indent=1, ensure_ascii=False))  # keeps Hindi readable for hand edits
+        return json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")  # keeps Hindi readable for hand edits
     return data
 
 
@@ -203,18 +216,15 @@ def make_clip(topic: str, style: str = "warm", voice: str | None = None, log=pri
     log("[5/5] render")
     progress("render", 80)
     tmp = job / "render.mp4"
-    subprocess.run(
-        ["npx", "remotion", "render", "src/index.ts", "ClipVideo", str(tmp), f"--props={props_f}", "--log=error"],
-        cwd=REMOTION, check=True,
-    )
+    run_node("npx", "remotion", "render", "src/index.ts", "ClipVideo", tmp, f"--props={props_f}", "--log=error", cwd=REMOTION)
     tmp.rename(final)
 
-    (job / "post.txt").write_text(post_text(script))
+    (job / "post.txt").write_text(post_text(script), encoding="utf-8")
     index = JOBS / "index.md"
     if not index.exists():
-        index.write_text("| title | kind | seconds | file |\n|---|---|---|---|\n")
-    with index.open("a") as fh:
-        fh.write(f"| {script['title']} | {script['kind']} | {total_ms / 1000:.1f} | {final.relative_to(ROOT)} |\n")
+        index.write_text("| title | kind | seconds | file |\n|---|---|---|---|\n", encoding="utf-8")
+    with index.open("a", encoding="utf-8") as fh:
+        fh.write(f"| {script['title']} | {script['kind']} | {total_ms / 1000:.1f} | {final.relative_to(ROOT).as_posix()} |\n")
     # keep only what gets posted; working files are needed only to resume an unfinished clip
     for f in job.iterdir():
         if f not in (final, job / "post.txt", job / "script.json"):  # script.json stays so the API can edit and rerender
@@ -318,7 +328,7 @@ def batch(topics_file: Path = typer.Argument(ROOT / "topics.txt", exists=True, d
             ok += 1
         except Exception:
             bad += 1
-            with failed.open("a") as fh:
+            with failed.open("a", encoding="utf-8") as fh:
                 fh.write(f"{dt.datetime.now():%Y-%m-%d %H:%M} {topic}\n{traceback.format_exc(limit=3)}\n")
             print(f"FAILED: {topic} (see library/failed.txt)", flush=True)
     print(f"\nbatch finished: {ok} ok, {bad} failed")
@@ -367,7 +377,7 @@ def write_ideas(n: int, theme: str, topics_file: Path, context: str = "") -> tup
         t = t.strip().strip('"').rstrip(".")
         if t and not is_duplicate(t, existing + fresh):
             fresh.append(t)
-    with topics_file.open("a") as fh:
+    with topics_file.open("a", encoding="utf-8") as fh:
         fh.write(f"\n# --- ideas {dt.date.today()}{' ' + theme if theme else ''} ---\n" + "\n".join(fresh) + "\n")
     print(f"added {len(fresh)} topics to {topics_file.name}")
     return res.get("pattern", ""), fresh

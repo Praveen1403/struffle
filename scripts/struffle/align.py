@@ -33,4 +33,4 @@ def align(voice_wav: Path) -> list[dict]:
             ["whisper-cli", "-m", str(WHISPER_MODEL), "-f", str(wav16), "-oj", "-ml", "1", "-sow", "-np", "-of", str(prefix)],
             check=True, capture_output=True,
         )
-        return to_captions(json.loads(Path(f"{prefix}.json").read_text()))
+        return to_captions(json.loads(Path(f"{prefix}.json").read_text(encoding="utf-8")))

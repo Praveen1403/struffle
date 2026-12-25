@@ -42,7 +42,7 @@ def _finished(env, client, files=("final.mp4",), script=None):
     for name in files:
         (folder / name).write_bytes(b"video")
     if script:
-        (folder / "script.json").write_text(json.dumps(script))
+        (folder / "script.json").write_text(json.dumps(script), encoding="utf-8")
     db.update(j["id"], status="done")
     return j, folder
 
@@ -136,7 +136,7 @@ def test_script_edit_keeps_line_count(env, client):
     assert client.put(url, json={"lines": ["only one"]}).status_code == 422
     assert client.put(url, json={"lines": ["a", " "]}).status_code == 422
     assert client.put(url, json={"lines": [" new one ", "new two"]}).status_code == 200
-    saved = json.loads((folder / "script.json").read_text())
+    saved = json.loads((folder / "script.json").read_text(encoding="utf-8"))
     assert [l["text"] for l in saved["lines"]] == ["new one", "new two"] and saved["lines"][0]["visual"] == "v"
     db.update(j["id"], status="running")
     assert client.put(url, json={"lines": ["a", "b"]}).status_code == 409
@@ -162,7 +162,7 @@ def test_files_are_read_only_inside_jobs_and_support_ranges(env, client):
     assert client.get(url).content == b"video"
     part = client.get(url, headers={"range": "bytes=0-1"})
     assert part.status_code == 206 and part.content == b"vi"
-    (env / "secret.txt").write_text("no")
+    (env / "secret.txt").write_text("no", encoding="utf-8")
     assert client.get("/files/%2e%2e/secret.txt").status_code == 404
     assert client.get("/files/api").status_code == 404
     assert client.post(url).status_code == 405

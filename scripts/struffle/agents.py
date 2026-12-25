@@ -106,7 +106,7 @@ def performance(channel: str) -> dict:
     """The channel's best and worst public videos by views per day, Shorts and long videos apart. Videos from the last 90 days use live view counts; older ones use their views in Analytics over those 90 days."""
     c = publish.config(channel)
     token = ROOT / c["token"]
-    if not token.exists() or publish.ANALYTICS not in (json.loads(token.read_text()).get("scopes") or []):
+    if not token.exists() or publish.ANALYTICS not in (json.loads(token.read_text(encoding="utf-8")).get("scopes") or []):
         raise ValueError(f"{channel} has not given access to YouTube Analytics yet: press Reconnect in Settings, or run `struffle auth {channel}`")
     now = dt.datetime.now(dt.timezone.utc)
     end = now.date() - dt.timedelta(days=3)  # Analytics needs 48 to 72 hours to finish a day's numbers

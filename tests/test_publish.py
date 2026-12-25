@@ -39,10 +39,10 @@ UPLOAD = "=== TITLE ===\nहिंदी शीर्षक\n\n=== DESCRIPTION =
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    (tmp_path / "channels.toml").write_text(CHANNELS)
+    (tmp_path / "channels.toml").write_text(CHANNELS, encoding="utf-8")
     (tmp_path / ".secrets" / "tokens").mkdir(parents=True)
-    (tmp_path / ".secrets" / "tokens" / "a.json").write_text("{}")
-    (tmp_path / ".secrets" / "tokens" / "w.json").write_text("{}")
+    (tmp_path / ".secrets" / "tokens" / "a.json").write_text("{}", encoding="utf-8")
+    (tmp_path / ".secrets" / "tokens" / "w.json").write_text("{}", encoding="utf-8")
     (tmp_path / "library").mkdir()
     monkeypatch.setattr(publish, "ROOT", tmp_path)
     monkeypatch.setattr(publish, "CHANNELS", tmp_path / "channels.toml")
@@ -57,7 +57,7 @@ def _folder(env, name="j", extra=()):
     d = env / "library" / name
     d.mkdir(parents=True)
     (d / "final.mp4").write_bytes(b"video")
-    (d / "post.txt").write_text(POST)
+    (d / "post.txt").write_text(POST, encoding="utf-8")
     for f in extra:
         (d / f).write_bytes(b"x")
     return d
@@ -77,13 +77,13 @@ def test_channels_file_is_checked(env):
     with pytest.raises(ValueError, match="unknown channel"):
         publish.config("nope")
     f = env / "channels.toml"
-    f.write_text(CHANNELS.replace("made_for_kids = false\n", ""))
+    f.write_text(CHANNELS.replace("made_for_kids = false\n", ""), encoding="utf-8")
     with pytest.raises(ValueError, match="made_for_kids"):
         publish.load_channels()
-    f.write_text(CHANNELS.replace("made_for_kids = false", 'made_for_kids = "no"'))
+    f.write_text(CHANNELS.replace("made_for_kids = false", 'made_for_kids = "no"'), encoding="utf-8")
     with pytest.raises(ValueError, match="true or false"):
         publish.load_channels()
-    f.write_text(CHANNELS.replace("daily 18:00", "daily 25:00"))
+    f.write_text(CHANNELS.replace("daily 18:00", "daily 25:00"), encoding="utf-8")
     with pytest.raises(ValueError, match="bad slot"):
         publish.load_channels()
 
@@ -91,9 +91,9 @@ def test_channels_file_is_checked(env):
 def test_read_post_handles_both_formats(env):
     d = _folder(env)
     assert publish.read_post(d) == {"title": "A title", "description": "Line one.\n\nSubscribe\n\n#a #b #c", "tags": ["one", "two words", "three"]}
-    (d / "upload.txt").write_text(UPLOAD)  # upload.txt wins, and sections after TAGS are not mixed in
+    (d / "upload.txt").write_text(UPLOAD, encoding="utf-8")  # upload.txt wins, and sections after TAGS are not mixed in
     assert publish.read_post(d) == {"title": "हिंदी शीर्षक", "description": "विवरण\n\n00:00 शुरू", "tags": ["क", "ख ग"]}
-    (d / "post.txt").write_text("TITLE\n" + "x" * 101 + "\n\nDESCRIPTION\nd\n")
+    (d / "post.txt").write_text("TITLE\n" + "x" * 101 + "\n\nDESCRIPTION\nd\n", encoding="utf-8")
     (d / "upload.txt").unlink()
     with pytest.raises(ValueError, match="1-100"):
         publish.read_post(d)
@@ -213,7 +213,7 @@ def _done_job(env, channel="a"):
     d = env / db.get(job_id)["job_dir"]
     d.mkdir(parents=True)
     (d / "final.mp4").write_bytes(b"video")
-    (d / "post.txt").write_text(POST)
+    (d / "post.txt").write_text(POST, encoding="utf-8")
     db.update(job_id, status="done")
     return job_id
 
@@ -491,7 +491,7 @@ def test_an_older_sign_in_keeps_its_own_access(env, monkeypatch):
     from google.oauth2.credentials import Credentials
     old = publish.SCOPES[:2]
     token = env / ".secrets" / "tokens" / "a.json"
-    token.write_text(json.dumps({"refresh_token": "r", "client_id": "c", "client_secret": "s", "scopes": old, "expiry": "2020-01-01T00:00:00Z"}))
+    token.write_text(json.dumps({"refresh_token": "r", "client_id": "c", "client_secret": "s", "scopes": old, "expiry": "2020-01-01T00:00:00Z"}), encoding="utf-8")
     asked = []
 
     def refresh(self, request):
@@ -500,4 +500,4 @@ def test_an_older_sign_in_keeps_its_own_access(env, monkeypatch):
     monkeypatch.setattr(Credentials, "refresh", refresh)
     monkeypatch.setattr("googleapiclient.discovery.build", lambda api, version, credentials: (api, version, credentials.scopes))
     assert publish._service(publish.config("a")) == ("youtube", "v3", old)
-    assert asked == [old] and json.loads(token.read_text())["scopes"] == old
+    assert asked == [old] and json.loads(token.read_text(encoding="utf-8"))["scopes"] == old

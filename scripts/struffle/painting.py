@@ -4,9 +4,10 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
-from struffle.make import BGM_SRC, JOBS, PUBLIC, REMOTION, _rw, no_progress, scene_spans, slugify
+from struffle.make import BGM_SRC, JOBS, PUBLIC, REMOTION, _rw, no_progress, run_node, scene_spans, slugify
 from struffle.llm import ask
 from struffle.script import clean_hashtags, clean_tags, word_count
 from struffle.voice import INDIC_VOICES, duration_s, make_indic_voice, make_voice
@@ -205,8 +206,10 @@ def make_thumbnail(slug: str, image: str, t: dict, out: Path) -> None:
     """Big Hindi words beside a close-up of the painting. `image` must already be in the job's public folder."""
     props = {"src": f"jobs/{slug}/{image}", "backdrop": f"jobs/{slug}/{Path(image).stem}_backdrop.jpg",
              "aspect": aspect(PUBLIC / "jobs" / slug / image), **{k: t[k] for k in ("text", "x", "y", "zoom")}}
-    subprocess.run(["npx", "remotion", "still", "src/index.ts", "Thumbnail", str(out), f"--props={json.dumps(props)}",
-                    "--scale=2", "--image-format=jpeg", "--jpeg-quality=85", "--log=error"], cwd=REMOTION, check=True)
+    with tempfile.TemporaryDirectory() as tmp:  # a file: Windows breaks JSON on the command line
+        _rw(Path(tmp) / "props.json", props)
+        run_node("npx", "remotion", "still", "src/index.ts", "Thumbnail", out, f"--props={Path(tmp) / 'props.json'}",
+                 "--scale=2", "--image-format=jpeg", "--jpeg-quality=85", "--log=error", cwd=REMOTION)
 
 
 def make_painting(topic: str, images: list[Path], minutes: float, voice: str, notes: Path | None, log=print,
@@ -232,7 +235,7 @@ def make_painting(topic: str, images: list[Path], minutes: float, voice: str, no
     if not script_f.exists():
         log(f"[1/3] script: {topic}")
         progress("script", 0)
-        _rw(script_f, write_script(topic, names, minutes, notes.read_text() if notes else "", pub))
+        _rw(script_f, write_script(topic, names, minutes, notes.read_text(encoding="utf-8") if notes else "", pub))
     script = _rw(script_f)
     if not (spans_f.exists() and wav.exists()):
         log("[2/3] voice")
@@ -252,7 +255,7 @@ def make_painting(topic: str, images: list[Path], minutes: float, voice: str, no
     log(f"[3/3] render {total_ms / 1000:.0f} s")
     progress("render", 66)
     tmp = work / "render.mp4"
-    subprocess.run(["npx", "remotion", "render", "src/index.ts", "ClipVideo", str(tmp), f"--props={props_f}", "--log=error"], cwd=REMOTION, check=True)
+    run_node("npx", "remotion", "render", "src/index.ts", "ClipVideo", tmp, f"--props={props_f}", "--log=error", cwd=REMOTION)
     tmp.rename(final)
     # script.json stays, so a wording fix only needs the video deleted and a rerun
     props_f.unlink()

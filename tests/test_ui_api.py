@@ -24,7 +24,7 @@ PAINTING = {"title": "t", "caption": "c", "hashtags": ["#a"], "tags": ["x"], "fa
 def env(tmp_path, monkeypatch):
     (tmp_path / "library").mkdir()
     (tmp_path / ".secrets" / "tokens").mkdir(parents=True)
-    (tmp_path / "channels.toml").write_text(CHANNELS)
+    (tmp_path / "channels.toml").write_text(CHANNELS, encoding="utf-8")
     for mod in (api, worker, publish, api.agents):
         monkeypatch.setattr(mod, "ROOT", tmp_path)
     monkeypatch.setattr(api, "JOBS", tmp_path / "library")
@@ -46,7 +46,7 @@ def _job(env, template="short", files=None, status="done", **params):
     folder.mkdir(parents=True)
     for name, content in (files or {}).items():
         (folder / name).parent.mkdir(exist_ok=True)
-        (folder / name).write_text(content) if isinstance(content, str) else (folder / name).write_bytes(content)
+        (folder / name).write_text(content, encoding="utf-8") if isinstance(content, str) else (folder / name).write_bytes(content)
     db.update(job_id, status=status)
     return job_id, folder
 
@@ -57,7 +57,7 @@ def test_post_info_for_both_formats_and_facts(env, client):
     assert r["title"] == "A title" and r["tags"] == ["one", "two words", "three"] and r["facts"] == []
     paint, _ = _job(env, "painting-explainer", files={"p.mp4": b"v", "upload.txt": FACTS})
     assert client.get(f"/jobs/{paint}/post").json()["facts"] == ["the date", "the painter"]
-    (env / db.get(paint)["job_dir"] / "upload.txt").write_text(FACTS.replace("- the date\n- the painter", "- none listed"))
+    (env / db.get(paint)["job_dir"] / "upload.txt").write_text(FACTS.replace("- the date\n- the painter", "- none listed"), encoding="utf-8")
     assert client.get(f"/jobs/{paint}/post").json()["facts"] == []
     assert client.get(f"/jobs/{_job(env)[0]}/post").status_code == 404  # no post file yet
 
@@ -135,7 +135,7 @@ def test_import_old_folders_once(env, client, monkeypatch):
                        "_cache/x": ["f.mp4", "post.txt"], "no-post": ["x.mp4"], "render-only": ["render.mp4", "post.txt"]}.items():
         (jobs / rel).mkdir(parents=True)
         for name in files:
-            (jobs / rel / name).write_text(POST if name.endswith(".txt") else "v")
+            (jobs / rel / name).write_text(POST if name.endswith(".txt") else "v", encoding="utf-8")
     monkeypatch.setattr(api, "seconds", lambda video: 12.5)
     os.utime(jobs / "a-short" / "final.mp4", (1_700_000_000, 1_700_000_000))
     assert client.post("/jobs/import").json() == {"added": 4}
@@ -153,21 +153,22 @@ def test_import_old_folders_once(env, client, monkeypatch):
 
 def test_open_folder_only_inside_jobs(env, client, monkeypatch):
     opened = []
-    monkeypatch.setattr(api.subprocess, "run", lambda cmd, check: opened.append(cmd))
+    monkeypatch.setattr(api.subprocess, "run", lambda cmd, check: opened.append(cmd[1]))
+    monkeypatch.setattr(api.os, "startfile", lambda path: opened.append(str(path)), raising=False)  # Windows
     job, folder = _job(env)
-    assert client.post(f"/jobs/{job}/open").status_code == 200 and opened[0][1] == str(folder.resolve())
+    assert client.post(f"/jobs/{job}/open").status_code == 200 and opened[0] == str(folder.resolve())
     (env / "elsewhere").mkdir()
     db.update(job, job_dir="elsewhere")
     assert client.post(f"/jobs/{job}/open").status_code == 404 and len(opened) == 1
 
 
 def test_ideas_list_and_generate(env, client, monkeypatch):
-    (env / "topics.txt").write_text("# head\nfirst topic\n\nsecond topic\n")
+    (env / "topics.txt").write_text("# head\nfirst topic\n\nsecond topic\n", encoding="utf-8")
     assert client.get("/ideas").json() == {"topics": ["first topic", "second topic"]}
 
     def fake_ideas(n, theme, topics_file):
         assert (n, theme) == (5, "sleep")
-        topics_file.write_text(topics_file.read_text() + "new one\nnew two\n")
+        topics_file.write_text(topics_file.read_text(encoding="utf-8") + "new one\nnew two\n", encoding="utf-8")
 
     monkeypatch.setattr(api.make, "ideas", fake_ideas)
     assert client.post("/ideas/generate", json={"n": 5, "theme": "sleep"}).json() == {"added": 2}
@@ -178,7 +179,7 @@ def test_ideas_list_and_generate(env, client, monkeypatch):
 
 
 def test_channels_show_sign_in_state_without_token_paths(env, client, monkeypatch):
-    (env / ".secrets" / "tokens" / "a.json").write_text("SECRET-TOKEN")
+    (env / ".secrets" / "tokens" / "a.json").write_text("SECRET-TOKEN", encoding="utf-8")
     got = {c["name"]: c for c in client.get("/channels").json()}
     assert got["a"]["signed_in"] and not got["w"]["signed_in"] and got["a"]["slots"] == ["daily 18:00"] and got["w"]["made_for_kids"] is True
     assert "SECRET-TOKEN" not in client.get("/channels").text and "token" not in got["a"]
@@ -258,10 +259,10 @@ def test_scout_then_approve_a_topic(env, client, monkeypatch):
     monkeypatch.setattr(api.agents, "analyse", analyse)
     assert client.post("/scout", json={"channel": "a", "query": "sleep"}).json()["problem"] is None
 
-    (env / "topics.txt").write_text("old topic")  # no line break at the end
+    (env / "topics.txt").write_text("old topic", encoding="utf-8")  # no line break at the end
     assert client.post("/candidates/v1/approve", json={"channel": "a"}).json() == {"added": True, "topic": "a new topic"}
     assert client.post("/candidates/v1/approve", json={"channel": "a"}).json()["added"] is False
-    assert (env / "topics.txt").read_text() == "old topic\na new topic\n"
+    assert (env / "topics.txt").read_text(encoding="utf-8") == "old topic\na new topic\n"
     assert {r["video_id"]: r["added"] for r in client.get("/candidates?channel=a").json()} == {"v1": True, "v2": False}
     assert client.post("/candidates/v2/approve", json={"channel": "a"}).status_code == 409
     assert client.post("/candidates/v1/approve", json={"channel": "w"}).status_code == 404

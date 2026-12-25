@@ -55,7 +55,7 @@ def test_indic_voice_only_voices_missing_lines(tmp_path, monkeypatch):
     asked = []
 
     def fake_run(cmd, check):
-        jobs = json.loads(Path(cmd[-1]).read_text())
+        jobs = json.loads(Path(cmd[-1]).read_text(encoding="utf-8"))
         asked.append([j["text"] for j in jobs])
         for j in jobs:
             sf.write(j["wav"], np.zeros(24000, dtype="float32"), 24000)

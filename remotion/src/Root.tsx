@@ -48,6 +48,7 @@ const DEFAULT_PROPS: ShortVideoProps = {
     entranceAnimation: "spring",
     displayDurationSec: 5,
   },
+  card: null,
   effects: {
     segments: [
       {

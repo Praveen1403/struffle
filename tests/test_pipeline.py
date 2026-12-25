@@ -95,7 +95,7 @@ def test_pick_pexels_prefers_long_enough_then_smallest_and_unused():
 
 def test_topics_and_dedupe(tmp_path):
     f = tmp_path / "t.txt"
-    f.write_text("# head\nwalk after meals\n\n  # x\nsleep early\n")
+    f.write_text("# head\nwalk after meals\n\n  # x\nsleep early\n", encoding="utf-8")
     assert read_topics(f) == ["walk after meals", "sleep early"]
     assert is_duplicate("why walking after meals helps digestion", ["walking after meals helps digestion"])
     assert not is_duplicate("listening to birdsong", ["walking after meals helps digestion"])

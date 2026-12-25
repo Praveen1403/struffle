@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 from types import SimpleNamespace
 
 import httpx
@@ -144,7 +145,7 @@ def test_the_claude_command_line_stays_the_default(monkeypatch, tmp_path):
     out = {"result": '{"tags": []}'}
     assert ask(SAY, "S", SCHEMA, images=[tmp_path / "a.jpg"]) == {"tags": []}
     cmd, cwd = calls[0]
-    assert cmd[0] == "claude" and "Read" in cmd and "a.jpg" in cmd[2] and cwd == tmp_path and "--model" not in cmd
+    assert "claude" in cmd[0] and "Read" in cmd and "a.jpg" in cmd[2] and cwd == tmp_path and "--model" not in cmd
     out = {"is_error": True, "result": "usage limit reached"}
     with pytest.raises(AIError, match="limit"):
         ask(SAY, "S", SCHEMA, wait=False)
@@ -167,22 +168,22 @@ def test_the_prompt_names_the_channel_from_settings(monkeypatch):
 
 def test_settings_save_to_env_and_never_return_a_key(tmp_path):
     env = tmp_path / ".env"
-    env.write_text("# my notes\nVOICE=af_heart\nPEXELS_API_KEY=old  # free\n")
+    env.write_text("# my notes\nVOICE=af_heart\nPEXELS_API_KEY=old  # free\n", encoding="utf-8")
     client = TestClient(api.app, base_url="http://127.0.0.1")
     r = client.put("/settings", json={"provider": "openai", "model": "gpt", "key": KEY, "pexels_key": "pex-secret", "channel_handle": "@me"})
     now = {p["name"]: p for p in r.json()["providers"]}["openai"]
     assert r.status_code == 200 and now["has_key"] and now["model"] == "gpt" and r.json()["provider"] == "openai" and r.json()["channel"]["handle"] == "@me"
     assert KEY not in r.text + client.get("/settings").text and "pex-secret" not in r.text
-    assert env.read_text() == f"# my notes\nVOICE=af_heart\nCHANNEL_HANDLE=@me\nAI_PROVIDER=openai\nAI_MODEL_OPENAI=gpt\nAI_KEY_OPENAI={KEY}\nPEXELS_API_KEY=pex-secret\n"
-    assert env.stat().st_mode & 0o777 == 0o600
+    assert env.read_text(encoding="utf-8") == f"# my notes\nVOICE=af_heart\nCHANNEL_HANDLE=@me\nAI_PROVIDER=openai\nAI_MODEL_OPENAI=gpt\nAI_KEY_OPENAI={KEY}\nPEXELS_API_KEY=pex-secret\n"
+    assert os.name == "nt" or env.stat().st_mode & 0o777 == 0o600  # Windows keeps other users out of your folder instead
     client.put("/settings", json={"key": ""})
-    assert "AI_KEY_OPENAI" not in env.read_text() and not llm.has_key("openai")
+    assert "AI_KEY_OPENAI" not in env.read_text(encoding="utf-8") and not llm.has_key("openai")
     client.put("/settings", json={"provider": "gemini", "key": KEY})
     assert client.put("/settings", json={"provider": "openai", "key": ""}).json()["provider"] == "gemini"  # removing a key does not switch the AI
     for bad in ({"key": "a\nAI_PROVIDER=x"}, {"key": "x" * 501}, {"provider": "nope"}, {"address": "https://evil.example"}, {"provider": "ollama", "key": "k"}, {"provider": "custom", "address": "file:///etc"}):
         r = client.put("/settings", json=bad)
         assert r.status_code == 422 and "xxxx" not in r.text, bad
-    assert "evil" not in env.read_text()
+    assert "evil" not in env.read_text(encoding="utf-8")
 
 
 def test_a_new_address_drops_the_saved_key():

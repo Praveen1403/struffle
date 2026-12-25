@@ -9,7 +9,7 @@ import httpx
 
 from struffle import llm, publish
 from struffle.align import WHISPER_MODEL
-from struffle.make import ROOT, no_progress
+from struffle.make import ROOT, no_progress, run_node
 
 MODELS = ROOT / "models"
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
@@ -41,9 +41,9 @@ def checks() -> list[dict]:
     """What is ready, as {id, label, ok, needed, fix}. Never a secret value."""
     ai_ok, ai_fix = _ai()
     rows = [
-        ("ffmpeg", "ffmpeg", bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), True, "Mac: brew install ffmpeg. Linux: use your package manager"),
+        ("ffmpeg", "ffmpeg", bool(shutil.which("ffmpeg") and shutil.which("ffprobe")), True, "Mac: brew install ffmpeg. Windows: scoop install ffmpeg. Linux: use your package manager"),
         ("node", "Node.js", bool(shutil.which("npx")), True, "install Node.js 20 or newer from nodejs.org"),
-        ("whisper", "whisper-cli (captions)", bool(shutil.which("whisper-cli")), True, "Mac: brew install whisper-cpp. Linux: build whisper.cpp from github.com/ggml-org/whisper.cpp"),
+        ("whisper", "whisper-cli (captions)", bool(shutil.which("whisper-cli")), True, "Mac: brew install whisper-cpp (Intel: see the README). Windows: scoop install whisper-cpp. Linux: build whisper.cpp from github.com/ggml-org/whisper.cpp"),
         ("models", "Voice and caption models", all((MODELS / n).exists() for n in DOWNLOADS), True, "run: uv run struffle setup"),
         ("remotion", "Video renderer", (ROOT / "remotion" / "node_modules").is_dir(), True, "run: uv run struffle setup"),
         ("ai", "AI for scripts", ai_ok, True, ai_fix),
@@ -73,6 +73,12 @@ def download(name: str, progress=no_progress) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def _packages_old(folder: Path) -> bool:
+    """No packages yet, or an update (git pull) changed the list since npm installed them."""
+    installed = folder / "node_modules" / ".package-lock.json"  # npm writes this on every install
+    return not installed.exists() or (folder / "package-lock.json").stat().st_mtime > installed.stat().st_mtime
+
+
 def _copy_example(example: Path, real: Path, log) -> None:
     if not real.exists():
         shutil.copyfile(example, real)
@@ -96,11 +102,11 @@ def run(log=print) -> bool:
             download(name, progress)
     if shutil.which("npm"):
         for part in ("remotion", "ui"):  # ui/ also reads the video code in remotion/, so remotion goes first
-            if not (ROOT / part / "node_modules").is_dir():
+            if _packages_old(ROOT / part):
                 log(f"installing {part} packages")
-                subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=ROOT / part, check=True)
+                run_node("npm", "ci", "--no-audit", "--no-fund", cwd=ROOT / part)
         log("building the UI")
-        subprocess.run(["npm", "run", "build"], cwd=ROOT / "ui", check=True, stdout=subprocess.DEVNULL)
+        run_node("npm", "run", "build", cwd=ROOT / "ui", stdout=subprocess.DEVNULL)
     ready = True
     for c in checks():
         ready &= c["ok"] or not c["needed"]

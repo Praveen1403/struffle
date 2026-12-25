@@ -101,9 +101,9 @@ def _view(job: dict, posted: dict | None = None, picks: dict | None = None) -> d
     videos = _videos(job) if job["status"] == "done" else []
     thumb = ROOT / job["job_dir"] / "thumbnail.jpg"
     version = f"?v={thumb.stat().st_mtime_ns}" if videos and thumb.exists() else ""  # a new thumbnail must not show the browser's old copy
-    return {**job, "video": f"/files/{videos[0].relative_to(JOBS)}" if videos else None,
+    return {**job, "video": f"/files/{videos[0].relative_to(JOBS).as_posix()}" if videos else None,
             "poster": f"/jobs/{job['id']}/poster{version}" if videos else None,
-            "thumbnail": f"/files/{thumb.relative_to(JOBS)}{version}" if version else None,
+            "thumbnail": f"/files/{thumb.relative_to(JOBS).as_posix()}{version}" if version else None,
             "title": _title(job, bool(videos)), "imported": bool(job["params"].get("imported")),
             "youtube": f"https://www.youtube.com/watch?v={video_id}" if video_id else None,
             "to_post": picks.get(videos[0].stat().st_size) if videos and picks else None}
@@ -246,8 +246,10 @@ async def upload(request: Request, name: str):
             raise HTTPException(422, "empty file")
         dest = JOBS / "_uploads" / f"{secrets.token_hex(4)}-{clean}"
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(tmp.name, dest)
-    return {"path": str(dest.relative_to(ROOT)), "size": size}
+        tmp.seek(0)
+        with dest.open("wb") as fh:  # not by name: Windows will not open a file twice
+            shutil.copyfileobj(tmp, fh)
+    return {"path": dest.relative_to(ROOT).as_posix(), "size": size}
 
 
 _auth_state: dict[str, dict] = {}  # channel -> {"running": bool, "error": str | None}
@@ -335,10 +337,13 @@ def open_folder(job: dict = Depends(_existing)):
     if not (folder.is_dir() and folder.is_relative_to(JOBS.resolve())):
         raise HTTPException(404, "no such folder")
     try:
-        subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", str(folder)], check=True)
-    except (FileNotFoundError, subprocess.CalledProcessError):
+        if sys.platform == "win32":
+            os.startfile(folder)
+        else:
+            subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", str(folder)], check=True)
+    except (OSError, subprocess.CalledProcessError):
         raise HTTPException(501, f"could not open a file window. The folder is {folder}")
-    return {"opened": str(folder.relative_to(ROOT))}
+    return {"opened": folder.relative_to(ROOT).as_posix()}
 
 
 @app.get("/jobs/{job_id}/look")
@@ -374,7 +379,7 @@ def import_jobs():
     candidates += [(d, "episode") for d in sorted((JOBS / "episodes").glob("*")) if d.is_dir()]
     added = 0
     for folder, template in candidates:
-        rel = str(folder.relative_to(ROOT))
+        rel = folder.relative_to(ROOT).as_posix()
         videos = [f for f in folder.glob("*.mp4") if f.name != "render.mp4"]
         if rel in known or not videos or not ((folder / "post.txt").exists() or (folder / "upload.txt").exists()):
             continue

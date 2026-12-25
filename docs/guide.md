@@ -14,7 +14,7 @@ uv run struffle setup    # checks the tools, downloads models, builds the UI; sa
 uv run struffle make "why walking is the most underrated exercise"   # one clip
 uv run struffle make "..." --style bold-yellow --voice am_michael    # styles: warm, bold-yellow, clean-white
 uv run struffle script "..."                                         # just print the script, fast check
-./scripts/run_all.sh                                                          # every topic in topics.txt, unattended
+./scripts/run_all.sh                                                          # every topic in topics.txt, unattended (Windows: scripts\run_all.cmd)
 ./scripts/run_all.sh --limit 5                                                # first 5 topics only
 uv run struffle ideas --n 40 --theme "sleep"                         # add new topics to topics.txt
 uv run struffle scout "morning habits" --channel my-channel           # popular YouTube videos on a subject, and which ideas to remake
@@ -120,4 +120,4 @@ uv run struffle publish library/<job> --channel my-channel --next-slot          
 - Uploads from a Google project that has not passed Google's API audit may be locked to private; they then never go public by themselves.
 
 ## Tests
-`uv run pytest` here, `npm test` in `ui/`. AI, network, voice and render calls are faked.
+`uv run pytest` here, `npm test` in `ui/`. AI, network, voice and render calls are faked. `uv run python tests/smoke.py` makes real videos without an AI. GitHub runs both on Mac, Windows and Linux after every push.
