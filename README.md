@@ -1,19 +1,180 @@
 # Struffle
 
-Struffle is a personal tool that makes YouTube Shorts and long videos on my own computer and schedules them to my own YouTube channels.
+**Type a topic, get a finished video.** Struffle writes the script, records the voice-over, adds word-by-word captions, finds the footage, renders the video, and can schedule it on your YouTube channel.
 
-It is not a public service. There is no website, no sign-up and no server. It runs only on the owner's Mac, and it is used only with the owner's own YouTube channels.
+It runs on your own computer. There is no website, no sign-up and no Struffle server: your videos, keys and YouTube sign-in stay with you. You work in a local web page, or in the terminal.
 
-## What it does
-- Writes a short script, adds a voice-over and captions, and renders the video with Remotion.
-- Keeps a queue of videos and shows them in a local web page (`http://127.0.0.1:8765`).
-- Uploads finished videos to the owner's YouTube channel as **private** and sets a publish time, so YouTube publishes them later.
+![The Create page: type a topic and press Make](docs/images/create.jpg)
 
-## YouTube access
-Struffle asks Google for permission to upload videos and manage captions on the owner's own channels (`youtube.upload` and `youtube.force-ssl`). It uses that permission only to upload the owner's videos, set their title, description, thumbnail and captions, and set the publish time.
+## What you can do with it
 
-Read the [privacy policy](PRIVACY.md).
+| You want to | Use |
+|---|---|
+| Make a 25 to 47 second vertical Short from one sentence | **Create → Shorts** |
+| Make a 1 to 10 minute widescreen video on any topic | **Create → Landscape** |
+| Turn your own pictures of a painting into a narrated Hindi explainer | **Create → Landscape**, then add images under Options |
+| Join your own clips into an episode, with captions, title card and music | `struffle episode` ([guide](docs/guide.md)) |
+| Make a whole list of Shorts overnight | `./scripts/run_all.sh` |
+| Get new topics when you run out | **Ideas** |
+| See which videos on a subject are popular, and which ideas suit your channel | **Ideas → Find viral videos** |
+| Get topics based on what already worked on your channel | **Ideas → Learn from my channel** |
+| Fix a line of the script and render again | Open the video in the **Library** |
+| Upload now, or schedule for later | **Library** or **Calendar** |
+| Move, retime or unschedule a video | **Calendar** |
 
-## Code
-- `struffle/`: the app (Python package `clipforge`, the Remotion compositions in `struffle/remotion/`, the web UI in `struffle/ui/`). See [struffle/README.md](struffle/README.md) to run it.
-- [PLAN.md](PLAN.md): the build plan.
+## Features
+
+**Making videos**
+- Scripts from the AI you choose: free and local, your Claude plan, or your own API key.
+- Voice-over made on your computer with Kokoro. No voice service to pay for.
+- Captions timed to each spoken word, in three styles: warm, bold yellow and clean white.
+- Real stock footage from Pexels, with AI images where nothing fits.
+- Your own background music, if you add some.
+- A queue that makes one video at a time, with live progress. An unfinished video picks up where it stopped.
+
+**The Library**
+- Every video with its title, description and tags, ready to copy.
+- Search, sort and filter by type, channel or status. It remembers your choices.
+- Marks the videos that are already public on YouTube, even ones you uploaded by hand.
+
+**YouTube**
+- Edit the title, description, tags, category, language and "made for kids" before uploading.
+- Choose the thumbnail: a frame of the video, your own image, or YouTube's pick.
+- Schedule by date and time. YouTube publishes it, so your computer can be off by then.
+- Week and month calendar: drag a video to another day, or change its time or thumbnail.
+- Several channels, each with its own timezone and settings.
+
+**Safety**
+- Uploads are private unless you pick Public and confirm it.
+- It never deletes a video from YouTube.
+- "Find viral videos" only reads public titles and numbers. It never downloads or copies anyone's video.
+
+## How it works
+
+```mermaid
+flowchart LR
+  A[Your topic] --> B[Script<br/>your AI]
+  B --> C[Voice<br/>Kokoro]
+  C --> D[Word timing<br/>whisper.cpp]
+  D --> E[Footage<br/>Pexels or AI images]
+  E --> F[Render<br/>Remotion]
+  F --> G[Video and<br/>YouTube text]
+  G -. if you want .-> H[Upload or<br/>schedule]
+```
+
+1. **Script.** Your AI writes a hook, short lines, and a title, description and tags.
+2. **Voice.** Kokoro reads the lines aloud on your computer.
+3. **Word timing.** whisper.cpp listens to the voice-over and notes when each word is said.
+4. **Footage.** Each line gets a clip from Pexels, or an AI image.
+5. **Render.** Remotion puts it all together into an MP4.
+6. **Upload.** Only when you ask for it.
+
+Everything you make is saved in the `library/` folder: each video with its title, description and tags.
+
+![A finished Short in the Library, with its title, description and tags](docs/images/video.jpg)
+
+This 42 second Short was made from one line, "why cats knead soft blankets". It took about 10 minutes, because without a Pexels key every scene is an AI image.
+
+## Install
+
+You need about 2 GB of free disk space. Struffle is made and tested on a Mac with Apple silicon. Linux should work, and Windows through WSL, but neither has been tested.
+
+**1. Install the tools.** On a Mac with [Homebrew](https://brew.sh):
+```bash
+brew install uv ffmpeg node whisper-cpp
+```
+On Linux, install [uv](https://docs.astral.sh/uv/), ffmpeg and Node.js 20 or newer, and build `whisper-cli` from [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+
+**2. Get the code.**
+```bash
+git clone https://github.com/Praveen1403/struffle.git
+```
+```bash
+cd struffle
+```
+
+**3. Set it up.** This downloads about 500 MB of voice and caption models, and is safe to run again:
+```bash
+uv run struffle setup
+```
+
+**4. Start it**, then open http://127.0.0.1:8765
+```bash
+uv run struffle serve
+```
+
+**5. Make your first video.** Open **Settings**, pick an AI and press **Test**. Then go to **Create**, type a topic and press **Make**.
+
+## Pick an AI
+
+| Choice | What you need |
+|---|---|
+| Ollama | Free and local. Install [Ollama](https://ollama.com) and pull a model. Models of 8 GB or more write better scripts. |
+| Claude command line | [Claude Code](https://code.claude.com), signed in. Uses your Claude plan. |
+| Anthropic, OpenAI, Google Gemini, OpenRouter | Your own API key from that company. They bill you for use. |
+| Custom address | Any server that speaks the OpenAI chat format, such as LM Studio. |
+
+Painting videos need a model that can see images.
+
+A free [Pexels key](https://www.pexels.com/api/) gives you real stock footage. Without one, every scene is an AI image, which is slower.
+
+Keys are saved in the `.env` file on your computer. The app can replace or remove a key, but never shows it again.
+
+## Connect YouTube (optional)
+
+Every copy of Struffle uses its owner's own free Google Cloud project:
+
+1. In the [Google Cloud console](https://console.cloud.google.com), make a project and turn on the **YouTube Data API v3**. For "Learn from my channel", also turn on the **YouTube Analytics API**.
+2. Set up the **OAuth consent screen** and add your own Google account as a test user.
+3. Create an **OAuth client** of type **Web application** with the redirect address `http://localhost:5678/`. Download its JSON file and save it as `.secrets/client_secret.json`. Never share or commit this file.
+4. Edit `channels.toml`: your channel's handle, timezone, category, and an honest `made_for_kids`.
+5. In **Settings**, press **Connect** next to the channel and sign in.
+
+Good to know:
+- While the consent screen is in "Testing", Google ends the sign-in after 7 days. Press **Reconnect** when that happens.
+- YouTube may keep uploads from new, unaudited Google projects private.
+- Custom thumbnails need a [verified YouTube account](https://www.youtube.com/verify).
+- "Learn from my channel" needs at least 10 public videos.
+
+## Your own music
+
+Save a WAV file as `remotion/public/bgm.wav`, and new videos play it quietly in the background. Only use music you have the rights to.
+
+## From the terminal
+
+Everything also works without the web page:
+```bash
+uv run struffle make "why walking is the most underrated exercise"
+```
+```bash
+uv run struffle landscape "how the moon makes the tides" --minutes 3
+```
+```bash
+uv run struffle --help
+```
+The [guide](docs/guide.md) covers every command, the API, and how to change the look.
+
+## What is in each folder
+
+| Folder | What it holds |
+|---|---|
+| `scripts/` | All the Python code: `struffle/` has the commands, the queue and every step of making a video, and `run_all.sh` makes a whole list of videos |
+| `ui/` | The web page (React) |
+| `remotion/` | The video layouts, captions and effects |
+| `tests/` | Tests for the Python app |
+| `docs/` | The [guide](docs/guide.md) and screenshots |
+| `library/` | Everything you make: each video with its title, description, tags, script and thumbnail |
+
+These are made on your computer and never go to git: `library/`, `models/`, `.env`, `.secrets/`, `channels.toml`, `topics.txt` and `struffle.db`.
+
+## Privacy
+
+Struffle collects nothing. The [privacy policy](PRIVACY.md) lists the services your computer talks to and what each one gets.
+
+## Licence
+
+Struffle's own code is [MIT](LICENSE). It builds on other work with its own terms:
+- **[Remotion](https://www.remotion.dev/docs/license)** renders the videos. It is free for individuals and companies of up to 3 people. Larger companies need a paid Remotion licence.
+- The caption and hook animations come from [OpenShorts](https://github.com/mutonby/openshorts), under the [MIT licence](remotion/LICENSE-openshorts).
+- The Kokoro voice model is Apache 2.0, whisper.cpp and its model are MIT, and the Noto Serif font is under the SIL Open Font License.
+- Footage comes from Pexels under the Pexels licence, and AI images from Pollinations.

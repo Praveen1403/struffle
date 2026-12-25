@@ -1,0 +1,32 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-bg: #0a0b0e;
+  --color-panel: #121419;
+  --color-raised: #1b1e25;
+  --color-line: #262a33;
+  --color-muted: #949bab;
+  --color-text: #eceef2;
+  --color-accent: #ffd66b;
+  --shadow-card: 0 1px 0 0 rgb(255 255 255 / 0.04) inset, 0 12px 32px -16px rgb(0 0 0 / 0.7);
+  --shadow-pop: 0 1px 0 0 rgb(255 255 255 / 0.06) inset, 0 32px 80px -16px rgb(0 0 0 / 0.85);
+  --animate-fade: fade 0.18s ease-out;
+  --animate-rise: rise 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+  @keyframes fade { from { opacity: 0; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(10px) scale(0.985); } }
+}
+
+html, body, #root { height: 100%; }
+html { color-scheme: dark; }
+body { background: var(--color-bg); color: var(--color-text); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+h1, h2, h3 { letter-spacing: -0.02em; text-wrap: balance; }
+::selection { background: color-mix(in srgb, var(--color-accent) 35%, transparent); }
+@layer base { :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; } } /* in a layer, so fields can show focus on their border instead */
+.grid > * { min-width: 0; } /* grid columns may shrink below their content */
+.num { font-variant-numeric: tabular-nums; }
+* { scrollbar-width: thin; scrollbar-color: var(--color-line) transparent; }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

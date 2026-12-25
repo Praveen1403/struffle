@@ -1,0 +1,17 @@
+# `struffle setup` copies this to channels.toml, which is yours and stays out of git.
+# One block per YouTube channel. The name in [brackets] is up to you: small letters, digits and dashes.
+# No secrets here: sign-in tokens live in .secrets/tokens/.
+# handle: your channel's @handle. Signing in checks that it matches; empty skips that check.
+# made_for_kids: YouTube needs an honest true or false for every upload.
+# slots: "daily HH:MM" or "mon,thu HH:MM", in the channel's timezone. language: the video's spoken language.
+# templates: which kinds of video go to this channel by default ("short", "landscape", "painting-explainer").
+
+[my-channel]
+handle = ""
+token = ".secrets/tokens/my-channel.json"
+timezone = "UTC"
+category_id = "22"
+made_for_kids = false
+language = "en"
+slots = ["daily 18:00"]
+templates = ["short", "landscape", "painting-explainer"]
